@@ -9,6 +9,7 @@ let directory: string;
 let cacheDirectory: string;
 let port: number;
 let serverProcess: ChildProcess;
+const serverFilterLabel = 'Filter by directory, branch, or PID';
 
 for (const mobile of [false, true]) {
   test(`file tree keyboard browsing retains focus and collapsed folders (${mobile ? 'mobile' : 'desktop'})`, async ({ page }, testInfo) => {
@@ -753,13 +754,14 @@ test('server info shows actual startup details and returns keyboard focus', asyn
   await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'i', ctrlKey: true, isComposing: true, bubbles: true })));
   await expect(dialog).toBeHidden();
   await page.keyboard.press('Control+i');
-  await expect(dialog.getByRole('searchbox', { name: 'Filter by directory' })).toBeFocused();
+  await expect(dialog.getByRole('searchbox', { name: serverFilterLabel })).toBeFocused();
   await expect(button).toHaveAttribute('title', /Ctrl\+I/);
   await expect(dialog.locator('dd')).toHaveText([
     await realpath(directory), process.cwd(), execFileSync(resolve('../dist/markport'), ['--version'], { encoding: 'utf8' }).trim(), `http://127.0.0.1:${port}`,
+    String(serverProcess.pid),
   ]);
   await page.keyboard.press('Escape'); await expect(dialog).toBeHidden(); await expect(button).toBeFocused();
-  await button.click(); await expect(dialog.locator('dd')).toHaveCount(4);
+  await button.click(); await expect(dialog.locator('dd')).toHaveCount(5);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await expect(button).toBeFocused();
 });
 
@@ -789,10 +791,10 @@ test('server info updates another server after a branch switch and shutdown', as
     const link = dialog.getByRole('link', { name: otherRoot, exact: true });
     await expect(link).toHaveAttribute('href', `http://127.0.0.1:${otherPort}/`);
     const otherRow = dialog.getByRole('listitem').filter({ has: page.getByRole('link', { name: otherRoot, exact: true }) });
-    await expect(otherRow).toContainText('Git feature/server-info');
+    await expect(otherRow).toContainText(`Git feature/server-info · PID ${other.pid}`);
     await page.screenshot({ path: testInfo.outputPath('running-servers.png') });
     const currentLink = dialog.getByRole('link', { name: await realpath(directory), exact: true });
-    await expect(dialog.getByRole('searchbox', { name: 'Filter by directory' })).toBeFocused();
+    await expect(dialog.getByRole('searchbox', { name: serverFilterLabel })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(currentLink).toBeFocused();
     await page.keyboard.press('ArrowUp'); await expect(currentLink).toBeFocused();
@@ -801,15 +803,18 @@ test('server info updates another server after a branch switch and shutdown', as
     await page.keyboard.press('ArrowUp'); await expect(currentLink).toBeFocused();
     await page.keyboard.press('ArrowDown'); await expect(link).toBeFocused();
     await page.keyboard.press('ArrowDown'); await expect(link).toBeFocused();
-    const filter = dialog.getByRole('searchbox', { name: 'Filter by directory' });
+    const filter = dialog.getByRole('searchbox', { name: serverFilterLabel });
     await filter.focus();
-    await page.keyboard.type('MARKPORT-OTHER-');
+    await page.keyboard.type('FEATURE/SERVER');
     await expect(currentLink).toHaveCount(0);
     await expect(link).toHaveAttribute('aria-current', 'true');
     await expect(filter).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('running-servers-filtered.png') });
     git('switch', '-qc', 'feature/switched');
     await dialog.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(filter).toHaveValue('FEATURE/SERVER');
+    await expect(dialog).toContainText('No matching servers.');
+    await filter.fill('feature/switch');
     await expect(otherRow).toContainText('Git feature/switched');
     await expect(currentLink).toHaveCount(0);
     await filter.focus();
@@ -818,7 +823,7 @@ test('server info updates another server after a branch switch and shutdown', as
     await expect(page.locator('#content h1')).toHaveText('Other server');
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(dialog.locator('dd').first()).toHaveText(otherRoot);
-    await expect(otherRow).toContainText('Git feature/switched · Current');
+    await expect(otherRow).toContainText(`Git feature/switched · PID ${other.pid} · Current`);
     await page.goBack();
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(link).toBeVisible();
@@ -831,10 +836,11 @@ test('server info updates another server after a branch switch and shutdown', as
   }
 });
 
-test('server info keeps directory filtering through refresh and clears it on reopening', async ({ page }) => {
+test('server info filters by directory, branch, detached commit, and PID', async ({ page }) => {
   const instances = [
     { rootPath: '/work/Alpha', version: 'dev', url: 'http://127.0.0.1:3000/', current: true },
-    { rootPath: '/work/作業', version: 'dev', url: 'http://127.0.0.1:4000/', current: false },
+    { rootPath: '/work/作業', version: 'dev', url: 'http://127.0.0.1:4000/', current: false, branch: 'feature/docs', pid: 12345 },
+    { rootPath: '/work/Detached', version: 'dev', url: 'http://127.0.0.1:5000/', current: false, branch: 'detached @ f2a7b6c' },
   ];
   await page.route('**/api/info', (route) => route.fulfill({ json: {
     rootPath: '/work/Alpha', workingDirectory: '/work', version: 'dev', instances,
@@ -842,14 +848,22 @@ test('server info keeps directory filtering through refresh and clears it on reo
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
   await page.keyboard.press('Control+i');
   const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
-  const filter = dialog.getByRole('searchbox', { name: 'Filter by directory' });
+  const filter = dialog.getByRole('searchbox', { name: serverFilterLabel });
   await expect(filter).toBeFocused();
-  await filter.fill('作業');
-  await expect(dialog.getByRole('link')).toHaveCount(1);
-  await expect(dialog.getByRole('link')).toHaveAttribute('aria-current', 'true');
+  await expect(dialog.locator('dd')).toHaveCount(4);
+  await expect(dialog.getByRole('link')).toHaveCount(3);
+  for (const [query, expected] of [
+    ['  ALPHA  ', '/work/Alpha'], ['作業', '/work/作業'], ['FEATURE/DOC', '/work/作業'],
+    ['234', '/work/作業'], ['7B6', '/work/Detached'],
+  ]) {
+    await filter.fill(query);
+    await expect(dialog.getByRole('link')).toHaveText(expected);
+    await expect(dialog.getByRole('link')).toHaveAttribute('aria-current', 'true');
+  }
+  await filter.fill('234');
   await dialog.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await expect(dialog.getByRole('link')).toHaveCount(1);
-  await expect(filter).toHaveValue('作業');
+  await expect(dialog.getByRole('link')).toHaveText('/work/作業');
+  await expect(filter).toHaveValue('234');
   await filter.fill('no matching directory');
   await expect(dialog.getByRole('link')).toHaveCount(0);
   await expect(dialog).toContainText('No matching servers.');
@@ -860,7 +874,7 @@ test('server info keeps directory filtering through refresh and clears it on reo
   await page.keyboard.press('Control+i');
   await expect(filter).toHaveValue('');
   await expect(filter).toBeFocused();
-  await expect(dialog.getByRole('link')).toHaveCount(2);
+  await expect(dialog.getByRole('link')).toHaveCount(3);
 });
 
 test('server info wraps long paths on desktop and mobile in both themes', async ({ page }, testInfo) => {
@@ -879,7 +893,7 @@ test('server info wraps long paths on desktop and mobile in both themes', async 
       await expect(button).toBeVisible(); await button.click();
       const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
       await expect(dialog.locator('dd').first()).toHaveText(rootPath);
-      const filter = dialog.getByRole('searchbox', { name: 'Filter by directory' });
+      const filter = dialog.getByRole('searchbox', { name: serverFilterLabel });
       await expect(filter).toBeFocused();
       await filter.fill('作業');
       await expect(dialog.getByRole('link')).toHaveCount(2);
@@ -902,6 +916,7 @@ test('server info wraps long paths on desktop and mobile in both themes', async 
 test('moves to another Markport in the same tab from the startup list after a real shutdown', async ({ page }, testInfo) => {
   const otherDirectory = await mkdtemp(join(tmpdir(), 'markport-failover-'));
   await writeFile(join(otherDirectory, 'README.md'), '# Failover destination\n');
+  execFileSync('git', ['-C', otherDirectory, 'init', '-q', '-b', 'feature/failover']);
   const otherPort = await freePort();
   const otherOrigin = `http://127.0.0.1:${otherPort}`;
   const other = spawn(resolve('../dist/markport'), [otherDirectory, '--lan', '--port', String(otherPort)], {
@@ -915,7 +930,9 @@ test('moves to another Markport in the same tab from the startup list after a re
     const startup = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/info' && response.ok());
     await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
     const otherRoot = await realpath(otherDirectory);
-    expect((await (await startup).json()).instances).toContainEqual(expect.objectContaining({ rootPath: otherRoot }));
+    expect((await (await startup).json()).instances).toContainEqual(expect.objectContaining({
+      rootPath: otherRoot, branch: 'feature/failover', pid: other.pid,
+    }));
     await expect(page.locator('#content h1').first()).toHaveText('Demo');
     await stopServer(); sourceStopped = true;
     const button = page.getByRole('button', { name: 'Show last known servers' });
@@ -927,9 +944,14 @@ test('moves to another Markport in the same tab from the startup list after a re
     await expect(link).toHaveAttribute('href', `${otherOrigin}/`);
     await expect(dialog.getByRole('link', { name: await realpath(directory), exact: true })).toHaveCount(0);
     await expect(link.locator('..')).toContainText('Responded (not verified as Markport)');
+    await expect(link.locator('..')).not.toContainText(`PID ${other.pid}`);
     await page.screenshot({ path: testInfo.outputPath('last-known-servers.png') });
-    const filter = dialog.getByRole('searchbox', { name: 'Filter by directory' });
-    await filter.fill('markport-failover-'); await filter.press('Enter');
+    const filter = dialog.getByRole('searchbox', { name: 'Filter by directory or branch' });
+    await filter.fill(String(other.pid));
+    await expect(link).toHaveCount(0);
+    await filter.fill('FEATURE/FAIL');
+    await expect(link).toBeVisible();
+    await filter.press('Enter');
     await expect(page).toHaveURL((url) => url.origin === otherOrigin);
     await expect(page.locator('#content h1')).toHaveText('Failover destination');
     expect(page.context().pages()).toHaveLength(1);
@@ -958,7 +980,7 @@ test('server info retries and distinguishes a replacement on the same port', asy
   const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
   await expect(dialog).toContainText('Cannot load server info');
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(dialog.locator('dd')).toHaveCount(4);
+  await expect(dialog.locator('dd')).toHaveCount(5);
   await stopServer(); await startServer();
   await expect(dialog).toContainText('Showing the last known Markport servers.');
   await expect(dialog.locator('dd')).toHaveCount(0);

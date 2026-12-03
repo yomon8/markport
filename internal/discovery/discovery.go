@@ -34,6 +34,7 @@ type Info struct {
 type Instance struct {
 	Info
 	Port              int    `json:"-"`
+	PID               int    `json:"pid"`
 	URL               string `json:"url"`
 	Current           bool   `json:"current"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
@@ -97,7 +98,7 @@ func validRecord(record Record) bool {
 }
 
 func Link(record Record, info Info, current bool, requestHost string) Instance {
-	item := Instance{Info: info, Current: current, Port: record.Port}
+	item := Instance{Info: info, Current: current, Port: record.Port, PID: record.PID}
 	host, _, err := net.SplitHostPort(requestHost)
 	if err != nil {
 		host = requestHost

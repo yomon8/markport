@@ -1,7 +1,7 @@
 import { editingShortcutTarget, matchesShortcut } from './shortcuts';
 
-export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; branch?: string; unavailableReason?: string };
-export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; instances?: InstanceInfo[]; instancesError?: string };
+export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; pid?: number; branch?: string; unavailableReason?: string };
+export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; pid?: number; instances?: InstanceInfo[]; instancesError?: string };
 export type ServerInfoResponse = { response: Response; sequence: number; instance: string };
 
 let sequence = 0;
@@ -22,13 +22,19 @@ export async function readServerInfo(response: Response): Promise<ServerInfoRepl
   }
   const instances = 'instances' in info && Array.isArray(info.instances) && info.instances.every(isInstance) ? info.instances : undefined;
   const instancesError = 'instancesError' in info && typeof info.instancesError === 'string' ? info.instancesError : undefined;
-  return { rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, instances, instancesError };
+  const pid = 'pid' in info && isPID(info.pid) ? info.pid : undefined;
+  return { rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, pid, instances, instancesError };
+}
+
+function isPID(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
 function isInstance(value: unknown): value is InstanceInfo {
   if (!value || typeof value !== 'object' || !('rootPath' in value) || typeof value.rootPath !== 'string'
     || !('version' in value) || typeof value.version !== 'string' || !('current' in value) || typeof value.current !== 'boolean'
     || !('url' in value) || typeof value.url !== 'string'
+    || ('pid' in value && !isPID(value.pid))
     || ('branch' in value && typeof value.branch !== 'string')
     || ('unavailableReason' in value && typeof value.unavailableReason !== 'string')) return false;
   if (value.url === '') return 'unavailableReason' in value && typeof value.unavailableReason === 'string';
@@ -50,6 +56,7 @@ export class ServerInfo {
   private readonly serversHeading = document.createElement('h3');
   private readonly list = document.createElement('ul');
   private readonly listMessage = document.createElement('p');
+  private readonly filterLabel = document.createElement('label');
   private readonly filter = document.createElement('input');
   private readonly filterStatus = document.createElement('p');
   private readonly reachability = new Map<string, string>();
@@ -83,13 +90,13 @@ export class ServerInfo {
     this.serversHeading.id = 'server-info-servers-heading'; this.serversHeading.textContent = 'Running Markport servers';
     this.servers.className = 'server-info-servers'; this.servers.setAttribute('aria-labelledby', this.serversHeading.id);
     this.listMessage.setAttribute('role', 'status');
-    const label = document.createElement('label'); label.htmlFor = 'server-info-filter'; label.textContent = 'Filter by directory';
-    this.filter.id = label.htmlFor; this.filter.type = 'search'; this.filter.autocomplete = 'off';
+    this.filterLabel.htmlFor = 'server-info-filter';
+    this.filter.id = this.filterLabel.htmlFor; this.filter.type = 'search'; this.filter.autocomplete = 'off';
     this.list.id = 'server-info-list'; this.filter.setAttribute('aria-controls', this.list.id);
     this.filterStatus.id = 'server-info-filter-status'; this.filterStatus.setAttribute('role', 'status');
     this.filter.setAttribute('aria-describedby', this.filterStatus.id);
     this.filter.addEventListener('input', () => this.renderInstances());
-    this.servers.append(this.serversHeading, label, this.filter, this.listMessage, this.filterStatus, this.list);
+    this.servers.append(this.serversHeading, this.filterLabel, this.filter, this.listMessage, this.filterStatus, this.list);
     const actions = document.createElement('div'); actions.className = 'server-info-actions'; actions.append(this.refresh, this.retry, close);
     this.dialog.append(heading, this.message, this.details, this.servers, actions); document.body.append(this.dialog);
     this.dialog.addEventListener('focusin', (event) => {
@@ -155,6 +162,7 @@ export class ServerInfo {
 
   async reloadIfOpen(): Promise<void> {
     if (this.disposed || !this.dialog.open || this.savedOnly) return;
+    this.filterLabel.textContent = 'Filter by directory, branch, or PID';
     this.filter.disabled = false;
     this.refresh.textContent = 'Refresh';
     this.serversHeading.textContent = 'Running Markport servers';
@@ -211,6 +219,7 @@ export class ServerInfo {
     this.reachability.clear();
     this.instances = this.options?.saved();
     this.serversHeading.textContent = 'Last known Markport servers';
+    this.filterLabel.textContent = 'Filter by directory or branch';
     this.message.textContent = 'Showing the last known Markport servers.';
     this.listMessage.textContent = this.instances === undefined ? 'No server list was saved. Run markport --list-servers to find running servers.'
       : this.instances.length === 0 ? 'No other Markport servers were listed.' : '';
@@ -251,12 +260,14 @@ export class ServerInfo {
   }
 
   private render(info: ServerInfoReply, selectedURL?: string): void {
-    for (const [label, value] of [
+    const fields = [
       ['Browsing directory', info.rootPath],
       ['Working directory at startup', info.workingDirectory],
       ['Markport version', info.version],
       ['Connection URL', location.origin],
-    ]) {
+    ];
+    if (info.pid !== undefined) fields.push(['Process ID (PID)', String(info.pid)]);
+    for (const [label, value] of fields) {
       const term = document.createElement('dt'); term.textContent = label;
       const description = document.createElement('dd'); description.textContent = value;
       this.details.append(term, description);
@@ -272,8 +283,9 @@ export class ServerInfo {
     this.list.replaceChildren();
     this.reachabilityLabels.clear();
     const query = this.filter.value.trim().toLowerCase();
-    const instances = this.instances?.filter((instance) => instance.rootPath.toLowerCase().includes(query));
-    for (const instance of instances ?? []) {
+    for (const instance of this.instances ?? []) {
+      const pid = !this.savedOnly && instance.pid !== undefined ? String(instance.pid) : '';
+      if (![instance.rootPath, instance.branch ?? '', pid].some((value) => value.toLowerCase().includes(query))) continue;
       const row = document.createElement('li');
       const name = document.createElement(instance.url ? 'a' : 'span'); name.textContent = instance.rootPath;
       if (name instanceof HTMLAnchorElement) name.href = instance.url;
@@ -282,6 +294,7 @@ export class ServerInfo {
         instance.url || instance.unavailableReason,
         instance.version,
         instance.branch ? `Git ${instance.branch}` : '',
+        pid ? `PID ${pid}` : '',
         instance.current ? 'Current' : '',
       ].filter(Boolean).join(' · ');
       row.append(name, details);

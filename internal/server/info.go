@@ -42,11 +42,12 @@ func (s *Server) instanceInfo(ctx context.Context, includeBranch bool) discovery
 
 func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	info := s.instanceInfo(r.Context(), true)
-	instances := []discovery.Instance{discovery.Link(s.instanceRecord(), info, true, r.Host)}
+	self := s.instanceRecord()
+	instances := []discovery.Instance{discovery.Link(self, info, true, r.Host)}
 	discoveryError := s.DiscoveryError
 	if s.Registry != nil {
 		var err error
-		instances, err = s.Registry.List(r.Context(), s.instanceRecord(), info, r.Host)
+		instances, err = s.Registry.List(r.Context(), self, info, r.Host)
 		if err != nil {
 			discoveryError = "Cannot load the complete server list. Please try again."
 		}
@@ -55,7 +56,8 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 	jsonReply(w, http.StatusOK, struct {
 		discovery.Info
 		WorkingDirectory string               `json:"workingDirectory"`
+		PID              int                  `json:"pid"`
 		Instances        []discovery.Instance `json:"instances"`
 		InstancesError   string               `json:"instancesError,omitempty"`
-	}{info, s.WorkingDirectory, instances, discoveryError})
+	}{info, s.WorkingDirectory, self.PID, instances, discoveryError})
 }

@@ -200,15 +200,15 @@ For an individual file, use **File / Diff / History / Blame** above the content.
 
 ### Server info
 
-Click **Server info** (ⓘ) in the header or press `Ctrl+I` to see the browsing folder's absolute path (with symbolic links resolved), the working directory at startup, the Markport version, and the connection URL.
+Click **Server info** (ⓘ) in the header or press `Ctrl+I` to see the browsing folder's absolute path (with symbolic links resolved), the working directory at startup, the Markport version, the connection URL, and the process ID (PID).
 
-**Running Markport servers** lists servers started by the same OS user on this host, with their folders, URLs, versions, and Git branches when available. For a detached HEAD, it shows the short commit ID. The current server is listed first and marked **Current**. Click a folder link, or select it with `↑` / `↓` and press `Enter`, to open that server in the same tab. **Filter by directory** is focused when the dialog opens: type part of a directory path to filter the list (case-insensitive). While typing, use `↑` / `↓` to select a candidate and `Enter` to open it. **Refresh** updates the list while keeping the filter; closing and reopening clears it.
+**Running Markport servers** lists servers started by the same OS user on this host, with their folders, URLs, versions, PIDs, and Git branches when available. For a detached HEAD, it shows the short commit ID. The current server is listed first and marked **Current**. Click a folder link, or select it with `↑` / `↓` and press `Enter`, to open that server in the same tab. **Filter by directory, branch, or PID** is focused when the dialog opens. Type any part of a directory path, branch name, detached HEAD commit ID, or PID to filter the list. Matching is case-insensitive. While typing, use `↑` / `↓` to select a candidate and `Enter` to open it. **Refresh** updates the list while keeping the filter; closing and reopening clears it.
 
 - Links work for local and direct LAN access. During LAN access, servers listening only on loopback are marked **Local access only** and have no link.
 - Discovery needs servers that support this feature and share the same user cache directory and network. Other OS users, separate containers, reverse proxies, and tunnels are not supported.
 - Records are stored under `markport/instances` in the OS user cache directory (never in the browsed folder) and removed on normal shutdown. Stopped servers are filtered out by a live check. If discovery fails, the current server's details are still shown along with the error.
 
-If the server stops responding while the tab is open, use **Show last known servers** in the connection notice to choose another server in the same tab. The list lives only in the open tab. A candidate that responds is reachable but has not been verified as Markport. If a different Markport starts on the same port, **Use this server** switches the notice and list to the new instance.
+If the server stops responding while the tab is open, use **Show last known servers** in the connection notice to choose another server in the same tab. The list lives only in the open tab. It can be filtered by directory or branch, but does not show or match PIDs. A candidate that responds is reachable but has not been verified as Markport. If a different Markport starts on the same port, **Use this server** switches the notice and list to the new instance.
 
 You can also retrieve the list from the CLI without starting a server:
 

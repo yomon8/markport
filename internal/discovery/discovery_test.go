@@ -77,7 +77,7 @@ func TestListChecksIdentityAndLiveness(t *testing.T) {
 		t.Fatalf("unexpected list: %+v", list)
 	}
 	for _, item := range list[1:] {
-		if item.Current || item.Version != "v1.0.0" {
+		if item.Current || item.Version != "v1.0.0" || item.PID != os.Getpid() {
 			t.Fatalf("unexpected metadata: %+v", item)
 		}
 	}

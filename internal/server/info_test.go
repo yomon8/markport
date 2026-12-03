@@ -89,10 +89,14 @@ func TestServerInfoPreservesDetailsOnDiscoveryFailure(t *testing.T) {
 	var info struct {
 		RootPath         string               `json:"rootPath"`
 		WorkingDirectory string               `json:"workingDirectory"`
+		PID              int                  `json:"pid"`
 		Instances        []discovery.Instance `json:"instances"`
 		InstancesError   string               `json:"instancesError"`
 	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &info) != nil || info.RootPath != app.Files.Path || info.WorkingDirectory != "/startup" || len(info.Instances) != 1 || !info.Instances[0].Current || info.InstancesError == "" {
 		t.Fatalf("%s", response.Body.String())
+	}
+	if info.PID != os.Getpid() || info.Instances[0].PID != info.PID {
+		t.Fatalf("expected current PID even when discovery fails: %s", response.Body.String())
 	}
 }
