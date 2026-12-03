@@ -208,6 +208,8 @@ Click **Server info** (ⓘ) in the header or press `Ctrl+I` to see the browsing 
 - Discovery needs servers that support this feature and share the same user cache directory and network. Other OS users, separate containers, reverse proxies, and tunnels are not supported.
 - Records are stored under `markport/instances` in the OS user cache directory (never in the browsed folder) and removed on normal shutdown. Stopped servers are filtered out by a live check. If discovery fails, the current server's details are still shown along with the error.
 
+If the server stops responding while the tab is open, use **Show last known servers** in the connection notice to choose another server in the same tab. The list lives only in the open tab. A candidate that responds is reachable but has not been verified as Markport. If a different Markport starts on the same port, **Use this server** switches the notice and list to the new instance.
+
 You can also retrieve the list from the CLI without starting a server:
 
 ```sh

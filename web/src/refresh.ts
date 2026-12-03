@@ -7,6 +7,8 @@ type RefreshOptions = {
   onIndexChange?: () => void;
   onChange?: (batch: ChangeBatch) => void;
   onModeChange?: (mode: 'watch' | 'poll') => void;
+  onStreamError?: () => void;
+  onStreamWatch?: () => void;
 };
 
 export function createRefreshScheduler(options: RefreshOptions) {
@@ -72,6 +74,8 @@ export function createRefreshScheduler(options: RefreshOptions) {
   setIntervalMs(options.interval);
   document.addEventListener('visibilitychange', onVisibilityChange);
   const liveUpdates = createLiveUpdates({
+    onError: options.onStreamError,
+    onWatch: options.onStreamWatch,
     onModeChange: (mode) => {
       const recovered = mode === 'watch' && liveMode !== 'watch';
       liveMode = mode; setMode(mode);

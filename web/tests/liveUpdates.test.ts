@@ -32,7 +32,8 @@ it('switches modes and delivers validated change batches', () => {
 
 it('uses native reconnects for three failures then retries once each minute until recovery', async () => {
   const onModeChange = vi.fn();
-  const updates = createLiveUpdates({ onChange: vi.fn(), onModeChange });
+  const onError = vi.fn(); const onWatch = vi.fn();
+  const updates = createLiveUpdates({ onChange: vi.fn(), onModeChange, onError, onWatch });
   const source = FakeEventSource.instances[0];
   source.fail(); source.fail(); expect(source.closed).toBe(false);
   source.fail(); expect(source.closed).toBe(true); expect(onModeChange).toHaveBeenLastCalledWith('poll');
@@ -42,6 +43,7 @@ it('uses native reconnects for three failures then retries once each minute unti
   await vi.advanceTimersByTimeAsync(60000); expect(FakeEventSource.instances).toHaveLength(3);
   const recovered = FakeEventSource.instances[2]; recovered.emit('mode', { mode: 'watch' });
   recovered.fail(); recovered.fail(); expect(recovered.closed).toBe(false);
+  expect(onError).toHaveBeenCalledTimes(6); expect(onWatch).toHaveBeenCalledOnce();
   updates.dispose();
 });
 

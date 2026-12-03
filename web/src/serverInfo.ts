@@ -1,7 +1,29 @@
 import { editingShortcutTarget, matchesShortcut } from './shortcuts';
 
-type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; branch?: string; unavailableReason?: string };
-type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; instances?: InstanceInfo[]; instancesError?: string };
+export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; branch?: string; unavailableReason?: string };
+export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; instances?: InstanceInfo[]; instancesError?: string };
+export type ServerInfoResponse = { response: Response; sequence: number; instance: string };
+
+let sequence = 0;
+
+export async function requestServerInfo(signal: AbortSignal): Promise<ServerInfoResponse> {
+  const order = ++sequence;
+  const response = await fetch('/api/info', { cache: 'no-store', signal });
+  const header = response.headers?.get('X-Markport-Instance') ?? '';
+  return { response, sequence: order, instance: /^[a-f0-9]{32}$/.test(header) ? header : '' };
+}
+
+export async function readServerInfo(response: Response): Promise<ServerInfoReply> {
+  if (!response.ok) throw new Error('Cannot load server info');
+  const info: unknown = await response.json();
+  if (!info || typeof info !== 'object' || !('rootPath' in info) || !('workingDirectory' in info) || !('version' in info)
+    || typeof info.rootPath !== 'string' || typeof info.workingDirectory !== 'string' || typeof info.version !== 'string') {
+    throw new Error('Invalid server info');
+  }
+  const instances = 'instances' in info && Array.isArray(info.instances) && info.instances.every(isInstance) ? info.instances : undefined;
+  const instancesError = 'instancesError' in info && typeof info.instancesError === 'string' ? info.instancesError : undefined;
+  return { rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, instances, instancesError };
+}
 
 function isInstance(value: unknown): value is InstanceInfo {
   if (!value || typeof value !== 'object' || !('rootPath' in value) || typeof value.rootPath !== 'string'
@@ -25,18 +47,27 @@ export class ServerInfo {
   private readonly close = document.createElement('button');
   private readonly refresh = document.createElement('button');
   private readonly servers = document.createElement('section');
+  private readonly serversHeading = document.createElement('h3');
   private readonly list = document.createElement('ul');
   private readonly listMessage = document.createElement('p');
   private readonly filter = document.createElement('input');
   private readonly filterStatus = document.createElement('p');
+  private readonly reachability = new Map<string, string>();
+  private readonly reachabilityLabels = new Map<string, HTMLSpanElement[]>();
   private instances: InstanceInfo[] | undefined;
+  private savedOnly = false;
+  private opener: HTMLElement;
   private selectedURL: string | undefined;
   private focusVersion = 0;
   private request = 0;
   private disposed = false;
   private controller: AbortController | undefined;
 
-  constructor(private readonly button: HTMLButtonElement) {
+  constructor(private readonly button: HTMLButtonElement, private readonly options?: {
+    saved: () => InstanceInfo[] | undefined;
+    onInfo: (info: ServerInfoReply, response: ServerInfoResponse) => void;
+  }) {
+    this.opener = button;
     this.dialog.id = 'server-info-dialog'; this.dialog.setAttribute('aria-labelledby', 'server-info-heading');
     const heading = document.createElement('h2'); heading.id = 'server-info-heading'; heading.textContent = 'Server info';
     this.message.setAttribute('role', 'status');
@@ -45,9 +76,12 @@ export class ServerInfo {
     const close = this.close; close.type = 'button'; close.textContent = 'Close';
     close.addEventListener('click', () => this.closeDialog());
     this.refresh.type = 'button'; this.refresh.textContent = 'Refresh'; this.refresh.hidden = true;
-    this.refresh.addEventListener('click', () => { void this.reloadIfOpen(); });
-    const serversHeading = document.createElement('h3'); serversHeading.textContent = 'Running Markport servers';
-    this.servers.className = 'server-info-servers'; this.servers.setAttribute('aria-label', 'Running Markport servers');
+    this.refresh.addEventListener('click', () => {
+      if (this.savedOnly) this.checkResponses();
+      else void this.reloadIfOpen();
+    });
+    this.serversHeading.id = 'server-info-servers-heading'; this.serversHeading.textContent = 'Running Markport servers';
+    this.servers.className = 'server-info-servers'; this.servers.setAttribute('aria-labelledby', this.serversHeading.id);
     this.listMessage.setAttribute('role', 'status');
     const label = document.createElement('label'); label.htmlFor = 'server-info-filter'; label.textContent = 'Filter by directory';
     this.filter.id = label.htmlFor; this.filter.type = 'search'; this.filter.autocomplete = 'off';
@@ -55,7 +89,7 @@ export class ServerInfo {
     this.filterStatus.id = 'server-info-filter-status'; this.filterStatus.setAttribute('role', 'status');
     this.filter.setAttribute('aria-describedby', this.filterStatus.id);
     this.filter.addEventListener('input', () => this.renderInstances());
-    this.servers.append(serversHeading, label, this.filter, this.listMessage, this.filterStatus, this.list);
+    this.servers.append(this.serversHeading, label, this.filter, this.listMessage, this.filterStatus, this.list);
     const actions = document.createElement('div'); actions.className = 'server-info-actions'; actions.append(this.refresh, this.retry, close);
     this.dialog.append(heading, this.message, this.details, this.servers, actions); document.body.append(this.dialog);
     this.dialog.addEventListener('focusin', (event) => {
@@ -92,19 +126,39 @@ export class ServerInfo {
     this.dialog.addEventListener('cancel', (event) => { event.preventDefault(); this.closeDialog(); });
     this.dialog.addEventListener('close', () => {
       // A queued close event may arrive after the dialog has already reopened.
-      if (!this.dialog.open) { this.cancel(); button.focus(); }
+      if (!this.dialog.open) { this.cancel(); this.restoreFocus(); }
     });
     button.addEventListener('click', () => this.open());
   }
 
-  open(): void {
+  open(opener: HTMLElement = this.button): void {
     if (this.disposed || this.dialog.open) return;
+    this.opener = opener;
     this.filter.value = ''; this.selectedURL = undefined;
-    this.dialog.showModal(); this.filter.focus(); void this.reloadIfOpen();
+    this.dialog.showModal();
+    if (this.savedOnly) this.showSaved();
+    else void this.reloadIfOpen();
+    (this.filter.disabled ? this.close : this.filter).focus();
+  }
+
+  setSavedOnly(savedOnly: boolean): void {
+    if (this.savedOnly === savedOnly) return;
+    this.savedOnly = savedOnly;
+    if (!this.dialog.open || this.disposed) return;
+    if (savedOnly) this.showSaved();
+    else {
+      this.filter.disabled = false;
+      this.refresh.textContent = 'Refresh';
+      void this.reloadIfOpen();
+    }
   }
 
   async reloadIfOpen(): Promise<void> {
-    if (this.disposed || !this.dialog.open) return;
+    if (this.disposed || !this.dialog.open || this.savedOnly) return;
+    this.filter.disabled = false;
+    this.refresh.textContent = 'Refresh';
+    this.serversHeading.textContent = 'Running Markport servers';
+    this.reachability.clear(); this.reachabilityLabels.clear();
     const active = document.activeElement;
     const selectedURL = active instanceof HTMLAnchorElement && this.list.contains(active) ? active.href : undefined;
     const selection = selectedURL ?? this.selectedURL;
@@ -117,17 +171,11 @@ export class ServerInfo {
     const controller = new AbortController(); this.controller = controller;
     this.details.replaceChildren(); this.list.replaceChildren(); this.instances = undefined; this.selectedURL = undefined; this.listMessage.textContent = ''; this.filterStatus.textContent = ''; this.refresh.hidden = true; this.retry.hidden = true; this.message.textContent = 'Loading server info…';
     try {
-      const response = await fetch('/api/info', { cache: 'no-store', signal: controller.signal });
-      if (!response.ok) throw new Error('Cannot load server info');
-      const info: unknown = await response.json();
-      if (!info || typeof info !== 'object' || !('rootPath' in info) || !('workingDirectory' in info) || !('version' in info)
-        || typeof info.rootPath !== 'string' || typeof info.workingDirectory !== 'string' || typeof info.version !== 'string') {
-        throw new Error('Invalid server info');
-      }
+      const sample = await requestServerInfo(controller.signal);
+      const info = await readServerInfo(sample.response);
       if (this.disposed || !this.dialog.open || request !== this.request) return;
-      const instances = 'instances' in info && Array.isArray(info.instances) && info.instances.every(isInstance) ? info.instances : undefined;
-      const instancesError = 'instancesError' in info && typeof info.instancesError === 'string' ? info.instancesError : undefined;
-      this.render({ rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, instances, instancesError }, query === this.filter.value ? selection : undefined);
+      this.options?.onInfo(info, sample);
+      this.render(info, query === this.filter.value ? selection : undefined);
       this.refresh.hidden = false;
       this.message.textContent = '';
       if (focusVersion === this.focusVersion && document.activeElement === this.close) {
@@ -146,10 +194,61 @@ export class ServerInfo {
   private closeDialog(): void {
     this.dialog.close();
     // Restore focus before another keyboard shortcut can target the hidden input.
-    this.cancel(); this.button.focus();
+    this.cancel(); this.restoreFocus();
+  }
+
+  private restoreFocus(): void {
+    (this.opener.isConnected && !this.opener.closest('[hidden]') ? this.opener : this.button).focus();
   }
 
   private cancel(): void { this.request++; this.controller?.abort(); this.controller = undefined; }
+
+  private showSaved(): void {
+    const active = document.activeElement;
+    const refocus = active === this.retry || active === this.refresh || active === this.filter || this.list.contains(active);
+    this.cancel();
+    this.details.replaceChildren();
+    this.reachability.clear();
+    this.instances = this.options?.saved();
+    this.serversHeading.textContent = 'Last known Markport servers';
+    this.message.textContent = 'Showing the last known Markport servers.';
+    this.listMessage.textContent = this.instances === undefined ? 'No server list was saved. Run markport --list-servers to find running servers.'
+      : this.instances.length === 0 ? 'No other Markport servers were listed.' : '';
+    this.filter.disabled = !this.instances?.length;
+    this.retry.hidden = true;
+    this.refresh.textContent = 'Check responses';
+    this.refresh.hidden = !this.instances?.some((instance) => instance.url);
+    this.renderInstances(this.selectedURL);
+    if (refocus) (this.filter.disabled ? this.close : this.filter).focus();
+    this.checkResponses();
+  }
+
+  private checkResponses(): void {
+    this.cancel();
+    const urls = [...new Set(this.instances?.flatMap(({ url }) => url ? [url] : []))];
+    if (!urls.length) return;
+    const controller = new AbortController(); this.controller = controller;
+    for (const url of urls) this.setReachability(url, 'Checking response…');
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (!controller.signal.aborted && next < urls.length) {
+        const url = urls[next++];
+        let message = 'No response';
+        try {
+          await fetch(url, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
+            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3_000)]) });
+          message = 'Responded (not verified as Markport)';
+        } catch { /* Opaque responses prove reachability only; errors do not prove the server is down. */ }
+        if (!controller.signal.aborted) this.setReachability(url, message);
+      }
+    };
+    for (let i = 0; i < Math.min(urls.length, 4); i++) void worker();
+  }
+
+  private setReachability(url: string, message: string): void {
+    this.reachability.set(url, message);
+    for (const label of this.reachabilityLabels.get(url) ?? []) label.textContent = message;
+  }
 
   private render(info: ServerInfoReply, selectedURL?: string): void {
     for (const [label, value] of [
@@ -171,6 +270,7 @@ export class ServerInfo {
 
   private renderInstances(selectedURL?: string): void {
     this.list.replaceChildren();
+    this.reachabilityLabels.clear();
     const query = this.filter.value.trim().toLowerCase();
     const instances = this.instances?.filter((instance) => instance.rootPath.toLowerCase().includes(query));
     for (const instance of instances ?? []) {
@@ -184,7 +284,16 @@ export class ServerInfo {
         instance.branch ? `Git ${instance.branch}` : '',
         instance.current ? 'Current' : '',
       ].filter(Boolean).join(' · ');
-      row.append(name, details); this.list.append(row);
+      row.append(name, details);
+      if (this.savedOnly && instance.url) {
+        const label = document.createElement('span');
+        label.className = 'server-info-instance-details';
+        label.textContent = this.reachability.get(instance.url) ?? '';
+        const labels = this.reachabilityLabels.get(instance.url) ?? [];
+        labels.push(label); this.reachabilityLabels.set(instance.url, labels);
+        row.append(label);
+      }
+      this.list.append(row);
     }
     const links = [...this.list.querySelectorAll('a')];
     this.select(links.find((link) => link.href === selectedURL) ?? links[0]);
@@ -198,6 +307,6 @@ export class ServerInfo {
       else item.removeAttribute('aria-current');
     }
     this.filterStatus.textContent = link ? `Selected: ${link.textContent}. ↑ / ↓ to select, Enter to open.`
-      : this.instances ? (this.list.children.length ? 'No available server links.' : 'No matching servers.') : '';
+      : this.instances && (!this.savedOnly || this.instances.length) ? (this.list.children.length ? 'No available server links.' : 'No matching servers.') : '';
   }
 }

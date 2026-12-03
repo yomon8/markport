@@ -899,22 +899,76 @@ test('server info wraps long paths on desktop and mobile in both themes', async 
   await expect(page.getByRole('dialog', { name: 'Server info', exact: true }).locator('dd').first()).toHaveText(rootPath);
 });
 
-test('server info retries and updates an open dialog after server restart', async ({ page }) => {
-  let requests = 0;
-  await page.route('**/api/info', (route) => {
-    requests++;
-    return requests === 1 ? route.fulfill({ status: 503 }) : route.continue();
+test('moves to another Markport in the same tab from the startup list after a real shutdown', async ({ page }, testInfo) => {
+  const otherDirectory = await mkdtemp(join(tmpdir(), 'markport-failover-'));
+  await writeFile(join(otherDirectory, 'README.md'), '# Failover destination\n');
+  const otherPort = await freePort();
+  const otherOrigin = `http://127.0.0.1:${otherPort}`;
+  const other = spawn(resolve('../dist/markport'), [otherDirectory, '--lan', '--port', String(otherPort)], {
+    stdio: 'ignore', env: { ...process.env, XDG_CACHE_HOME: cacheDirectory, LOCALAPPDATA: cacheDirectory },
   });
+  let sourceStopped = false;
+  try {
+    await expect.poll(async () => {
+      try { return (await fetch(`${otherOrigin}/api/instance`)).ok; } catch { return false; }
+    }).toBe(true);
+    const startup = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/info' && response.ok());
+    await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
+    const otherRoot = await realpath(otherDirectory);
+    expect((await (await startup).json()).instances).toContainEqual(expect.objectContaining({ rootPath: otherRoot }));
+    await expect(page.locator('#content h1').first()).toHaveText('Demo');
+    await stopServer(); sourceStopped = true;
+    const button = page.getByRole('button', { name: 'Show last known servers' });
+    await expect(button).toBeInViewport({ timeout: 20_000 });
+    await expect(page.locator('#content h1').first()).toHaveText('Demo');
+    await button.click();
+    const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
+    const link = dialog.getByRole('link', { name: otherRoot, exact: true });
+    await expect(link).toHaveAttribute('href', `${otherOrigin}/`);
+    await expect(dialog.getByRole('link', { name: await realpath(directory), exact: true })).toHaveCount(0);
+    await expect(link.locator('..')).toContainText('Responded (not verified as Markport)');
+    await page.screenshot({ path: testInfo.outputPath('last-known-servers.png') });
+    const filter = dialog.getByRole('searchbox', { name: 'Filter by directory' });
+    await filter.fill('markport-failover-'); await filter.press('Enter');
+    await expect(page).toHaveURL((url) => url.origin === otherOrigin);
+    await expect(page.locator('#content h1')).toHaveText('Failover destination');
+    expect(page.context().pages()).toHaveLength(1);
+  } finally {
+    if (other.exitCode === null && other.signalCode === null) {
+      const exited = new Promise((done) => other.once('exit', done)); other.kill('SIGTERM'); await exited;
+    }
+    await rm(otherDirectory, { recursive: true, force: true });
+    if (sourceStopped) await startServer();
+  }
+});
+
+test('server info retries and distinguishes a replacement on the same port', async ({ page }) => {
+  let failNext = false;
+  await page.route('**/api/info', (route) => {
+    if (!failNext) return route.continue();
+    failNext = false;
+    return route.fulfill({ status: 503 });
+  });
+  const startup = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/info' && response.ok());
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
+  await (await startup).finished();
   await expect(page.locator('#content h1').first()).toHaveText('Demo');
+  failNext = true;
   await page.getByRole('button', { name: 'Server info', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
   await expect(dialog).toContainText('Cannot load server info');
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(dialog.locator('dd')).toHaveCount(4);
-  const beforeRestart = requests;
   await stopServer(); await startServer();
-  await expect.poll(() => requests).toBeGreaterThan(beforeRestart);
+  await expect(dialog).toContainText('Showing the last known Markport servers.');
+  await expect(dialog.locator('dd')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const accept = page.getByRole('button', { name: 'Use this server', exact: true });
+  await expect(accept).toBeInViewport();
+  await expect(page.getByText('A different Markport is responding on this port.')).toBeVisible();
+  await accept.click();
+  await expect(accept).toBeHidden();
+  await page.getByRole('button', { name: 'Server info', exact: true }).click();
   await expect(dialog.locator('dd').first()).toHaveText(await realpath(directory));
 });
 

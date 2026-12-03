@@ -25,6 +25,7 @@ import { createPasteEditor } from './pasteEditor';
 import { createContentWidth } from './contentWidth';
 import { TabTitle } from './tabTitle';
 import { ServerInfo } from './serverInfo';
+import { createServerAvailability } from './serverAvailability';
 import { createDiagramOverlay } from './diagramOverlay';
 import { createShortcutHelp } from './shortcutHelp';
 import { createTableOverlay } from './tableOverlay';
@@ -75,6 +76,7 @@ const count = document.querySelector<HTMLElement>('#result-count')!;
 const collapseAll = document.querySelector<HTMLButtonElement>('#collapse-all')!;
 const connection = document.querySelector<HTMLElement>('#connection')!;
 const banner = document.querySelector<HTMLElement>('#connection-banner')!;
+const layout = document.querySelector<HTMLElement>('.layout')!;
 const reload = document.querySelector<HTMLButtonElement>('#reload')!;
 const helpToggle = document.createElement('button'); helpToggle.id = 'help-toggle'; helpToggle.type = 'button'; helpToggle.textContent = '?';
 helpToggle.setAttribute('aria-label', `Keyboard shortcuts (${shortcutText('help')})`); helpToggle.title = `Keyboard shortcuts (${shortcutText('help')})`;
@@ -83,7 +85,28 @@ const shortcutHelp = createShortcutHelp(helpToggle);
 const infoToggle = document.createElement('button'); infoToggle.id = 'server-info-toggle'; infoToggle.type = 'button';
 infoToggle.setAttribute('aria-label', 'Server info'); infoToggle.title = `Server info (${shortcutText('serverInfo')})`; setIcon(infoToggle, 'info');
 helpToggle.before(infoToggle);
-const serverInfo = new ServerInfo(infoToggle);
+const availabilityBanner = document.createElement('div');
+availabilityBanner.className = 'availability-banner'; availabilityBanner.hidden = true;
+const availabilityMessage = document.createElement('span'); availabilityMessage.setAttribute('role', 'status');
+const showServers = document.createElement('button'); showServers.type = 'button'; showServers.textContent = 'Show last known servers';
+const useServer = document.createElement('button'); useServer.type = 'button'; useServer.textContent = 'Use this server'; useServer.hidden = true;
+availabilityBanner.append(availabilityMessage, showServers, useServer);
+layout.before(availabilityBanner);
+const availability = createServerAvailability((state) => {
+  const active = document.activeElement;
+  availabilityBanner.hidden = state === 'normal';
+  useServer.hidden = state !== 'replaced';
+  availabilityMessage.textContent = state === 'offline' ? 'Cannot reach this Markport.' :
+    state === 'replaced' ? 'A different Markport is responding on this port.' : '';
+  serverInfo.setSavedOnly(state !== 'normal');
+  if ((state === 'normal' && active === showServers) || (useServer.hidden && active === useServer)) {
+    (state === 'normal' ? infoToggle : showServers).focus();
+  }
+  if (state !== 'offline') requestRefresh(false);
+});
+const serverInfo = new ServerInfo(infoToggle, { saved: () => availability.saved, onInfo: availability.store });
+showServers.addEventListener('click', () => serverInfo.open(showServers));
+useServer.addEventListener('click', availability.acceptReplacement);
 const pasteToggle = document.querySelector<HTMLButtonElement>('#paste-toggle')!;
 pasteToggle.title = `Paste Markdown (${shortcutText('pasteMode')})`;
 const headerMore = document.querySelector<HTMLButtonElement>('#header-more')!;
@@ -100,7 +123,6 @@ const tabTitle = new TabTitle(tabTitleButton, (path, branch) => {
 });
 void tabTitle.reload();
 const main = document.querySelector<HTMLElement>('#main')!;
-const layout = document.querySelector<HTMLElement>('.layout')!;
 const rightPane = document.querySelector<HTMLElement>('#right-pane')!;
 const activePane = createActivePane({ left: main, right: rightPane, leftTitle: title, rightTitle: document.querySelector<HTMLElement>('#right-title')!, onChange: () => { void syncSelectedFile(); } });
 let fileSelectionVersion = 0;
@@ -143,7 +165,9 @@ const fileSearch = createFileSearch({ getQuery: () => search.value, view });
 const { loadSearchIndex, onSearchChange } = fileSearch;
 const refresh = createRefreshScheduler({
   run: refreshLoop, interval: 3000,
-  onVisible: () => { configDirty = true; gitChangesDirty = true; fileSearch.refreshIfStale(); },
+  onVisible: () => { configDirty = true; gitChangesDirty = true; fileSearch.refreshIfStale(); availability.onVisible(); },
+  onStreamError: availability.onSSEError,
+  onStreamWatch: availability.onWatch,
   onIndexChange: () => { if (search.value.trim()) void loadSearchIndex(true); },
   onChange: (batch) => {
     if (batch.git || batch.overflow) configDirty = true;
@@ -185,7 +209,8 @@ const decoration = createContentDecoration({
 });
 const { decorateContent, highlightCodeLines } = decoration;
 const directoryBrowser = createDirectoryBrowser({
-  view, getRevision: () => refresh.revision, syncPreviewInstance,
+  view, getRevision: () => refresh.revision,
+  syncPreviewInstance: (instance) => { availability.observeTreeInstance(instance); syncPreviewInstance(instance); },
   onRoot: (name) => { rootName = name || rootName; const label = document.querySelector<HTMLElement>('#root-name')!; if (!label.dataset.context) label.textContent = rootName; },
   onError: () => status('Refresh failed. Please try again.', 'error'),
 });
@@ -641,4 +666,5 @@ initTheme(document.querySelector<HTMLButtonElement>('#theme-toggle')!, () => {
 updateBrand();
 status(liveMessage, 'ok');
 requestRefresh();
-window.addEventListener('pagehide', () => { disposeGlobalShortcuts(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); tabTitle.dispose(); serverInfo.dispose(); });
+availability.start();
+window.addEventListener('pagehide', () => { disposeGlobalShortcuts(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); tabTitle.dispose(); availability.dispose(); serverInfo.dispose(); });

@@ -3,6 +3,8 @@ export type ChangeBatch = { paths: string[]; overflow: boolean; git: boolean; cr
 type LiveUpdateOptions = {
   onChange: (batch: ChangeBatch) => void;
   onModeChange: (mode: 'watch' | 'poll') => void;
+  onError?: () => void;
+  onWatch?: () => void;
 };
 
 function parse(data: unknown): unknown {
@@ -38,7 +40,7 @@ export function createLiveUpdates(options: LiveUpdateOptions): { dispose(): void
     connection.addEventListener('mode', (event: MessageEvent) => {
       if (!current()) return;
       const value = parse(event.data) as { mode?: unknown } | undefined;
-      if (value?.mode === 'watch') { failures = 0; options.onModeChange('watch'); }
+      if (value?.mode === 'watch') { failures = 0; options.onModeChange('watch'); options.onWatch?.(); }
       else if (value?.mode === 'poll') options.onModeChange('poll');
     });
     connection.addEventListener('change', (event: MessageEvent) => {
@@ -51,6 +53,7 @@ export function createLiveUpdates(options: LiveUpdateOptions): { dispose(): void
     connection.onerror = () => {
       if (!current()) return;
       options.onModeChange('poll'); failures++;
+      options.onError?.();
       if (failures >= 3) { closeSource(); retryLater(); }
     };
   }
