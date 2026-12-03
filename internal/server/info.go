@@ -8,11 +8,18 @@ import (
 
 	"github.com/markport/markport/internal/discovery"
 	"github.com/markport/markport/internal/gitdiff"
+	"github.com/markport/markport/internal/update"
 )
 
 func (s *Server) instanceRecord() discovery.Record {
-	return discovery.Record{ID: s.instance, PID: os.Getpid(), Host: s.Host, Port: s.Port}
+	record := discovery.Record{ID: s.instance, PID: os.Getpid(), Host: s.Host, Port: s.Port}
+	if s.Restart != nil && update.StableVersion(s.Version) {
+		record.Control = &s.Restart.Endpoint
+	}
+	return record
 }
+
+func (s *Server) InstanceID() string { return s.instance }
 
 // RegisterInstance is called before serving requests and returns shutdown cleanup.
 func (s *Server) RegisterInstance() (func(), error) {
@@ -52,6 +59,12 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 			discoveryError = "Cannot load the complete server list. Please try again."
 		}
 	}
+	management := s.management(r)
+	if management == nil {
+		for i := range instances {
+			instances[i].RestartID = ""
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	jsonReply(w, http.StatusOK, struct {
 		discovery.Info
@@ -59,5 +72,6 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 		PID              int                  `json:"pid"`
 		Instances        []discovery.Instance `json:"instances"`
 		InstancesError   string               `json:"instancesError,omitempty"`
-	}{info, s.WorkingDirectory, self.PID, instances, discoveryError})
+		Management       *restartManagement   `json:"management,omitempty"`
+	}{info, s.WorkingDirectory, self.PID, instances, discoveryError, management})
 }

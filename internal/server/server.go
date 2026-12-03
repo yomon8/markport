@@ -29,6 +29,7 @@ import (
 	"github.com/markport/markport/internal/files"
 	"github.com/markport/markport/internal/gitdiff"
 	"github.com/markport/markport/internal/render"
+	"github.com/markport/markport/internal/restart"
 	"github.com/markport/markport/internal/web"
 )
 
@@ -57,6 +58,7 @@ type Server struct {
 	Version             string
 	Registry            *discovery.Registry
 	DiscoveryError      string
+	Restart             *RestartControl
 	instance            string
 	static              http.Handler
 	searchMu            sync.Mutex
@@ -100,6 +102,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Markport-Instance", s.instance)
+	if r.URL.Path == restart.BrowserPath {
+		s.restartServer(w, r)
+		return
+	}
 	if r.URL.Path == "/api/render" {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", "POST")

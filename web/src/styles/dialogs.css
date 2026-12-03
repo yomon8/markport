@@ -328,6 +328,7 @@
 
 .server-info-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -394,4 +395,43 @@
   color: var(--text-muted);
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+.server-info-management-form:not([hidden]),
+.server-info-version-offer:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.server-info-management-form,
+.server-info-confirm-switch {
+  margin: 0 0 16px;
+}
+
+.server-info-management-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.server-info-confirm-switch {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.server-info-confirm-switch h3 {
+  margin: 0;
+}
+
+.server-info-version-offer {
+  margin-top: 6px;
+}
+
+.server-info-version-pair {
+  font-family: var(--mono);
+  font-size: 13px;
 }

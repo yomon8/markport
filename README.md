@@ -94,6 +94,7 @@ Open the `http://127.0.0.1:3000/` URL printed at startup. Omit the directory to 
 | `--port PORT` | Port to listen on. Defaults to `3000`. |
 | `--auto-port` | Let the OS assign an available port. Cannot be combined with `--port`. |
 | `--title TEXT` | Fixed browser tab title. See [Browser tab title](#browser-tab-title). |
+| `--manage-servers` | Enable switching to an installed version from this server’s [Server info](#restart-a-server-with-an-installed-update). |
 | `--help` | Show usage. |
 | `--version` | Show the version. |
 | `--list-servers` | List running Markport servers for this OS user on this host. |
@@ -225,6 +226,14 @@ The default output is a table with `URL`, `VERSION`, and `DIRECTORY` columns. JS
 
 Both formats sort servers by browsing directory, port, and URL. CLI URLs connect from this machine; servers listening on `0.0.0.0` use `127.0.0.1` in the URL. With no running servers, the command prints `No running Markport servers found.` (or `[]` with `--json`) and exits successfully. Discovery failures are reported on standard error with exit code `1`, without printing a partial list. `--list-servers` cannot be combined with a directory, startup options, update flags, or `--version`.
 
+#### Restart a server with an installed update
+
+Start the server you want to manage from with `markport ./notes --manage-servers`. For LAN access, add `--lan`. Open the ordinary browsing URL and open **Server info**. On the LAN, enter the **Server management code** printed in the startup terminal and choose **Unlock** once per tab. The code does not go in the URL. Only use LAN management on a trusted network because HTTP is not encrypted.
+
+After you install a newer stable Markport at the same location, **Server info** shows the current and installed versions side by side and offers **Switch version…** only where the installed version is newer. Use **Refresh** if the dialog was already open. Review the target directory and versions, then select **Restart and switch**. You can switch another server or **Current**, one at a time. The other servers do not need the startup option, but they must be running a version that supports the handoff. The folder, working directory, title, and URL stay the same, even with `--auto-port`. For Current, the connection pauses briefly. After success, choose **Reload to use new version**.
+
+Development builds can manage other servers with `--manage-servers`, but only supported stable builds can be switched to a newer version. Restart development builds and older unsupported servers manually. If a replacement fails to start, Markport tries to resume the previous server. The original launcher stays attached to its terminal, where `Ctrl+C` still stops the server. To update the launcher itself, stop it and start Markport again.
+
 ### Color themes
 
 Choose **Theme** in the header (under **App settings** on mobile):
@@ -299,7 +308,7 @@ markport --update         # Download, verify, and install a newer stable release
 - Supported on Linux, macOS, and Windows (amd64 and arm64). Use each flag on its own, without a directory or other options.
 - `--check-update` does not download an executable or write files.
 - `--update` downloads a newer stable release from `yomon8/markport`, verifies its SHA-256 checksum and reported version, and replaces the executable in place. The file name is preserved and symbolic links keep pointing to it. Equal or older releases are not installed.
-- Markport never checks for updates on normal startup. Restart running servers manually to use the new version.
+- Markport never checks for updates on normal startup. Use [Server info](#restart-a-server-with-an-installed-update) to restart supported servers, or restart them manually to use the new version.
 - The installation directory must be writable; Markport does not request administrator privileges.
 - Builds whose version is not `vMAJOR.MINOR.PATCH` (such as `dev` or `ci`) can check but not self-update. Versions without these flags need one manual install or a run of the installer first.
 - Exit codes: `0` for a successful check, completed update, or no newer version; `1` for a failure; `2` for invalid arguments.

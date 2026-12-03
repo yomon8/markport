@@ -159,6 +159,10 @@ button.tool-icon[hidden] {
   z-index: -1;
 }
 
+.tool-help-tooltip {
+  max-width: min(300px, calc(100vw - 16px));
+}
+
 .tool-status {
   position: absolute;
   width: 1px;

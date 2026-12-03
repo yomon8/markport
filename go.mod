@@ -3,6 +3,7 @@ module github.com/markport/markport
 go 1.27
 
 require (
+	github.com/Microsoft/go-winio v0.6.4
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/yuin/goldmark v1.8.7

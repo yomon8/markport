@@ -1,0 +1,219 @@
+import { expect, test } from '@playwright/test';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { networkInterfaces, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const oldVersion = 'v1.2.3';
+const newVersion = 'v1.2.4';
+const binary = process.platform === 'win32' ? 'markport.exe' : 'markport';
+const workingDir = resolve('..');
+let temp: string;
+const processes: ChildProcess[] = [];
+
+async function launch(path: string, root: string, manage: boolean, lanAddress?: string): Promise<{ url: string; code: string }> {
+  const cache = join(temp, 'cache');
+  const args = [root, '--auto-port', '--title', 'Restart test', ...(lanAddress ? ['--lan'] : []), ...(manage ? ['--manage-servers'] : [])];
+  const server = spawn(path, args, {
+    env: { ...process.env, XDG_CACHE_HOME: cache, HOME: cache, LOCALAPPDATA: cache },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  processes.push(server);
+  return new Promise((resolve, reject) => {
+    const lines = createInterface({ input: server.stdout });
+    let url = '';
+    const timeout = setTimeout(() => finish(new Error('Markport did not announce startup')), 10_000);
+    const finish = (error: Error): void => {
+      clearTimeout(timeout); lines.close(); reject(error);
+    };
+    const ready = (code: string): void => { clearTimeout(timeout); lines.close(); resolve({ url, code }); };
+    server.once('error', finish);
+    server.once('exit', () => finish(new Error('Markport exited before startup completed')));
+    lines.on('line', (line) => {
+      if (line.startsWith('http://')) {
+        const address = new URL(line);
+        if (lanAddress) address.hostname = lanAddress;
+        url = address.href;
+        if (!lanAddress || !manage) ready('');
+      }
+      const prefix = 'Server management code: ';
+      if (url && line.startsWith(prefix)) ready(line.slice(prefix.length));
+    });
+  });
+}
+
+async function replaceInstalled(path: string, newer: string): Promise<void> {
+  const staged = path + '.staged';
+  await copyFile(newer, staged);
+  await rename(path, path + '.previous');
+  await rename(staged, path);
+}
+
+test.beforeAll(async () => {
+  test.setTimeout(90_000);
+  temp = await mkdtemp(join(tmpdir(), 'markport-restart-e2e-'));
+  for (const version of [oldVersion, newVersion, 'dev']) {
+    await mkdir(join(temp, version));
+    const ldflags = version === 'dev' ? [] : ['-ldflags', `-X github.com/markport/markport/internal/cli.Version=${version}`];
+    execFileSync('go', ['build', ...ldflags,
+      '-o', join(temp, version, binary), './cmd/markport'], { cwd: workingDir, timeout: 40_000 });
+  }
+});
+
+test.afterAll(async () => {
+  await Promise.all(processes.map(async (server) => {
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    const stopped = new Promise((done) => server.once('exit', done));
+    server.kill('SIGTERM'); await stopped;
+  }));
+  if (temp) await rm(temp, { recursive: true, force: true, maxRetries: 5 });
+});
+
+test('switches another server and Current with an installed version through the normal URL', async ({ page, request }) => {
+  const roots = ['current-notes', 'other-notes'];
+  const servers = await Promise.all(roots.map(async (name, index) => {
+    const root = join(temp, name);
+    const install = join(temp, name + '-install');
+    await mkdir(root); await mkdir(install);
+    await writeFile(join(root, 'README.md'), '# Restart fixture\n');
+    const path = join(install, binary);
+    await copyFile(join(temp, oldVersion, binary), path);
+    return { ...await launch(path, root, index === 0), path };
+  }));
+  const [current, other] = servers;
+  const initial = (await (await request.get(other.url + 'api/info')).json()) as { pid: number; management?: unknown };
+  expect(initial.management).toBeUndefined();
+  const action = 'Switch version…';
+
+  await page.goto(current.url + '?path=README.md');
+  await page.getByRole('button', { name: 'Server info' }).click();
+  const info = page.getByRole('dialog', { name: 'Server info' });
+  await expect(info.getByText(oldVersion, { exact: true })).toBeVisible();
+  await expect(info.getByText('No newer installed versions found.')).toBeVisible();
+  await expect(info.getByRole('button', { name: action })).toHaveCount(0);
+  await expect(info.getByLabel('Server management code', { exact: true })).not.toBeVisible();
+
+  const otherRow = info.getByRole('listitem').filter({ hasText: 'other-notes' });
+  const refresh = info.getByRole('button', { name: 'Refresh', exact: true });
+  await replaceInstalled(other.path, join(temp, newVersion, binary));
+  await refresh.click();
+  const otherAction = otherRow.getByRole('button', { name: action });
+  await expect(otherRow.getByText(`${oldVersion} → ${newVersion}`, { exact: true })).toBeVisible();
+  await expect(info.getByRole('button', { name: action })).toHaveCount(1);
+  await otherAction.click();
+  const panel = info.getByRole('region', { name: 'Switch version' });
+  await expect(panel).toContainText('other-notes');
+  await expect(panel).not.toContainText('briefly lose');
+  await panel.getByRole('button', { name: 'Cancel' }).click();
+  await expect(otherAction).toBeFocused();
+  await otherAction.click();
+  await panel.getByRole('button', { name: 'Restart and switch' }).click();
+  await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
+  await expect(otherRow).toContainText(newVersion);
+  const updated = (await (await request.get(other.url + 'api/info')).json()) as { pid: number; version: string };
+  expect(updated.pid).not.toBe(initial.pid);
+  expect(updated.version).toBe(newVersion);
+
+  await replaceInstalled(current.path, join(temp, newVersion, binary));
+  await refresh.click();
+  const currentRow = info.getByRole('listitem').filter({ hasText: 'current-notes' });
+  await currentRow.getByRole('button', { name: action }).click();
+  await expect(panel).toContainText('This tab will briefly lose its connection.');
+  await panel.getByRole('button', { name: 'Restart and switch' }).click();
+  await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
+  const reload = info.getByRole('button', { name: 'Reload to use new version' });
+  await expect(reload).toBeFocused();
+  await reload.click();
+  await expect(page).toHaveURL(current.url + '?path=README.md');
+  await expect(page.locator('#content h1')).toHaveText('Restart fixture');
+  await page.getByRole('button', { name: 'Server info' }).click();
+  await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
+  await expect(info.getByText('No newer installed versions found.')).toBeVisible();
+});
+
+test('the normal LAN URL requires the terminal code once in the browser tab', async ({ page }) => {
+  const ip = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address;
+  test.skip(!ip, 'A non-loopback IPv4 interface is required');
+  const root = join(temp, 'lan-notes');
+  const install = join(temp, 'lan-install');
+  await mkdir(root); await mkdir(install);
+  const path = join(install, binary);
+  await copyFile(join(temp, oldVersion, binary), path);
+  const { url, code } = await launch(path, root, true, ip);
+  await replaceInstalled(path, join(temp, newVersion, binary));
+
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Server info' }).click();
+  const info = page.getByRole('dialog', { name: 'Server info' });
+  const current = info.getByRole('listitem').filter({ hasText: 'lan-notes' });
+  const action = current.getByRole('button', { name: 'Switch version…' });
+  const input = info.getByLabel('Server management code', { exact: true });
+  const unlock = info.getByRole('button', { name: 'Unlock' });
+  await expect(info.getByText(oldVersion, { exact: true })).toBeVisible();
+  await expect(action).toHaveCount(0);
+  const help = info.getByRole('button', { name: 'Server management code help' });
+  const tip = info.getByRole('tooltip');
+  await help.hover();
+  await expect(tip).toContainText('markport --lan --manage-servers');
+  await page.mouse.move(0, 0);
+  await expect(tip).toHaveCount(0);
+  await help.focus();
+  await expect(tip).toBeVisible();
+  await help.press('Escape');
+  await expect(tip).toHaveCount(0);
+  await expect(info).toBeVisible();
+  await help.press('Enter');
+  await expect(tip).toBeVisible();
+  await input.fill((code.startsWith('0') ? '1' : '0') + code.slice(1));
+  await unlock.click();
+  await expect(info.getByText('That management code did not match.', { exact: false })).toBeVisible();
+  await expect(action).toHaveCount(0);
+  await input.fill(code);
+  await unlock.click();
+  await expect(action).toBeVisible();
+  await expect(page).toHaveURL(url);
+  await info.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Server info' }).click();
+  await expect(input).not.toBeVisible();
+  await action.click();
+  await info.getByRole('button', { name: 'Restart and switch' }).click();
+  await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
+  await info.getByRole('button', { name: 'Reload to use new version' }).click();
+  await expect(page).toHaveURL(url);
+  await page.getByRole('button', { name: 'Server info' }).click();
+  await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
+  await expect(input).not.toBeVisible();
+});
+
+test('a dev server with --lan and --manage-servers can switch a stable server', async ({ page }) => {
+  const ip = Object.values(networkInterfaces()).flat().find((entry) => entry?.family === 'IPv4' && !entry.internal)?.address;
+  test.skip(!ip, 'A non-loopback IPv4 interface is required');
+  const root = join(temp, 'dev-manager');
+  const target = join(temp, 'dev-managed-target');
+  const install = join(temp, 'dev-managed-install');
+  await mkdir(root); await mkdir(target); await mkdir(install);
+
+  const targetPath = join(install, binary);
+  await copyFile(join(temp, oldVersion, binary), targetPath);
+  await launch(targetPath, target, false, ip);
+  await replaceInstalled(targetPath, join(temp, newVersion, binary));
+
+  const { url, code } = await launch(join(temp, 'dev', binary), root, true, ip);
+  await page.goto(url);
+  await page.getByRole('button', { name: 'Server info' }).click();
+  const info = page.getByRole('dialog', { name: 'Server info' });
+  await expect(info.getByText('dev', { exact: true })).toBeVisible();
+  await info.getByLabel('Server management code', { exact: true }).fill(code);
+  await info.getByRole('button', { name: 'Unlock' }).click();
+
+  const targetRow = info.getByRole('listitem').filter({ hasText: 'dev-managed-target' });
+  const currentRow = info.getByRole('listitem').filter({ hasText: 'dev-manager' });
+  const switchVersion = 'Switch version…';
+  await expect(targetRow.getByText(`${oldVersion} → ${newVersion}`, { exact: true })).toBeVisible();
+  await expect(currentRow.getByRole('button', { name: switchVersion })).toHaveCount(0);
+  await targetRow.getByRole('button', { name: switchVersion }).click();
+  await info.getByRole('button', { name: 'Restart and switch' }).click();
+  await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
+  await expect(info.getByText('dev', { exact: true })).toBeVisible();
+});

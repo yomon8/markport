@@ -1,7 +1,9 @@
 import { editingShortcutTarget, matchesShortcut } from './shortcuts';
+import { createToolHelpButton } from './toolButtons';
+import { confirmRestart, isRestartID, normalizeRestartCode, readRestartCode, requestRestart, RestartRequestError, saveRestartCode, type RestartManagement } from './serverRestart';
 
-export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; pid?: number; branch?: string; unavailableReason?: string };
-export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; pid?: number; instances?: InstanceInfo[]; instancesError?: string };
+export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; pid?: number; branch?: string; unavailableReason?: string; restartId?: string };
+export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; pid?: number; instances?: InstanceInfo[]; instancesError?: string; management?: RestartManagement };
 export type ServerInfoResponse = { response: Response; sequence: number; instance: string };
 
 let sequence = 0;
@@ -23,7 +25,11 @@ export async function readServerInfo(response: Response): Promise<ServerInfoRepl
   const instances = 'instances' in info && Array.isArray(info.instances) && info.instances.every(isInstance) ? info.instances : undefined;
   const instancesError = 'instancesError' in info && typeof info.instancesError === 'string' ? info.instancesError : undefined;
   const pid = 'pid' in info && isPID(info.pid) ? info.pid : undefined;
-  return { rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, pid, instances, instancesError };
+  const candidate = 'management' in info ? info.management : undefined;
+  const management: RestartManagement | undefined = candidate && typeof candidate === 'object' && 'id' in candidate && isRestartID(candidate.id)
+    && 'access' in candidate && (candidate.access === 'local' || candidate.access === 'code')
+    ? { id: candidate.id, access: candidate.access } : undefined;
+  return { rootPath: info.rootPath, workingDirectory: info.workingDirectory, version: info.version, pid, instances, instancesError, management };
 }
 
 function isPID(value: unknown): value is number {
@@ -35,6 +41,7 @@ function isInstance(value: unknown): value is InstanceInfo {
     || !('version' in value) || typeof value.version !== 'string' || !('current' in value) || typeof value.current !== 'boolean'
     || !('url' in value) || typeof value.url !== 'string'
     || ('pid' in value && !isPID(value.pid))
+    || ('restartId' in value && !isRestartID(value.restartId))
     || ('branch' in value && typeof value.branch !== 'string')
     || ('unavailableReason' in value && typeof value.unavailableReason !== 'string')) return false;
   if (value.url === '') return 'unavailableReason' in value && typeof value.unavailableReason === 'string';
@@ -45,11 +52,31 @@ function isInstance(value: unknown): value is InstanceInfo {
   } catch { return false; }
 }
 
+type SwitchOffer = { instance: InstanceInfo; target: string; version: string };
+
 export class ServerInfo {
   private readonly dialog = document.createElement('dialog');
   private readonly details = document.createElement('dl');
   private readonly message = document.createElement('p');
   private readonly retry = document.createElement('button');
+  private readonly restartNotice = document.createElement('p');
+  private readonly restartReload = document.createElement('button');
+  private readonly managementForm = document.createElement('form');
+  private readonly codeInput = document.createElement('input');
+  private readonly unlock = document.createElement('button');
+  private readonly managementStatus = document.createElement('p');
+  private readonly switchPanel = document.createElement('section');
+  private readonly switchSummary = document.createElement('p');
+  private readonly switchNote = document.createElement('p');
+  private readonly confirmSwitch = document.createElement('button');
+  private readonly cancelSwitch = document.createElement('button');
+  private readonly offers = new Map<string, SwitchOffer>();
+  private readonly offerSlots = new Map<string, HTMLSpanElement>();
+  private management: RestartManagement | undefined;
+  private managementCode: string | undefined;
+  private pendingSwitch: { offer: SwitchOffer; trigger: HTMLButtonElement } | undefined;
+  private offerController: AbortController | undefined;
+  private restartController: AbortController | undefined;
   private readonly close = document.createElement('button');
   private readonly refresh = document.createElement('button');
   private readonly servers = document.createElement('section');
@@ -78,6 +105,10 @@ export class ServerInfo {
     this.dialog.id = 'server-info-dialog'; this.dialog.setAttribute('aria-labelledby', 'server-info-heading');
     const heading = document.createElement('h2'); heading.id = 'server-info-heading'; heading.textContent = 'Server info';
     this.message.setAttribute('role', 'status');
+    this.restartNotice.setAttribute('role', 'status'); this.restartNotice.hidden = true; this.restartNotice.tabIndex = -1;
+    this.initManagement();
+    this.restartReload.type = 'button'; this.restartReload.textContent = 'Reload to use new version'; this.restartReload.hidden = true;
+    this.restartReload.addEventListener('click', () => location.reload());
     this.retry.type = 'button'; this.retry.textContent = 'Retry'; this.retry.hidden = true;
     this.retry.addEventListener('click', () => { void this.reloadIfOpen(); });
     const close = this.close; close.type = 'button'; close.textContent = 'Close';
@@ -95,16 +126,17 @@ export class ServerInfo {
     this.list.id = 'server-info-list'; this.filter.setAttribute('aria-controls', this.list.id);
     this.filterStatus.id = 'server-info-filter-status'; this.filterStatus.setAttribute('role', 'status');
     this.filter.setAttribute('aria-describedby', this.filterStatus.id);
-    this.filter.addEventListener('input', () => this.renderInstances());
+    this.filter.addEventListener('input', () => { this.dismissSwitch(); this.renderInstances(); });
     this.servers.append(this.serversHeading, this.filterLabel, this.filter, this.listMessage, this.filterStatus, this.list);
-    const actions = document.createElement('div'); actions.className = 'server-info-actions'; actions.append(this.refresh, this.retry, close);
-    this.dialog.append(heading, this.message, this.details, this.servers, actions); document.body.append(this.dialog);
+    const actions = document.createElement('div'); actions.className = 'server-info-actions'; actions.append(this.refresh, this.retry, this.restartReload, close);
+    this.dialog.append(heading, this.message, this.details, this.managementForm, this.managementStatus, this.switchPanel, this.servers, this.restartNotice, actions); document.body.append(this.dialog);
     this.dialog.addEventListener('focusin', (event) => {
       this.focusVersion++;
       if (event.target instanceof HTMLAnchorElement && this.list.contains(event.target)) this.select(event.target);
     });
     this.dialog.addEventListener('keydown', (event) => {
       event.stopPropagation();
+      if (event.defaultPrevented) return;
       if (event.target === this.filter) {
         if (matchesShortcut(event, 'close')) {
           event.preventDefault(); this.closeDialog(); return;
@@ -130,7 +162,11 @@ export class ServerInfo {
       const next = index < 0 ? (down ? 0 : links.length - 1) : Math.max(0, Math.min(links.length - 1, index + (down ? 1 : -1)));
       links[next].focus();
     });
-    this.dialog.addEventListener('cancel', (event) => { event.preventDefault(); this.closeDialog(); });
+    this.dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      if (this.pendingSwitch) this.dismissSwitch(true);
+      else this.closeDialog();
+    });
     this.dialog.addEventListener('close', () => {
       // A queued close event may arrive after the dialog has already reopened.
       if (!this.dialog.open) { this.cancel(); this.restoreFocus(); }
@@ -175,6 +211,7 @@ export class ServerInfo {
     if (selectedURL || action) this.close.focus();
     const focusVersion = this.focusVersion;
     this.cancel();
+    this.managementForm.hidden = true; this.managementStatus.hidden = true;
     const request = this.request;
     const controller = new AbortController(); this.controller = controller;
     this.details.replaceChildren(); this.list.replaceChildren(); this.instances = undefined; this.selectedURL = undefined; this.listMessage.textContent = ''; this.filterStatus.textContent = ''; this.refresh.hidden = true; this.retry.hidden = true; this.message.textContent = 'Loading server info…';
@@ -186,6 +223,7 @@ export class ServerInfo {
       this.render(info, query === this.filter.value ? selection : undefined);
       this.refresh.hidden = false;
       this.message.textContent = '';
+      void this.checkInstalledVersions();
       if (focusVersion === this.focusVersion && document.activeElement === this.close) {
         const links = [...this.list.querySelectorAll('a')];
         if (selectedURL) (links.find((link) => link.href === selectedURL) ?? links[0] ?? this.close).focus();
@@ -197,7 +235,9 @@ export class ServerInfo {
     }
   }
 
-  dispose(): void { this.disposed = true; this.cancel(); }
+  dispose(): void {
+    this.disposed = true; this.cancel(); this.restartController?.abort();
+  }
 
   private closeDialog(): void {
     this.dialog.close();
@@ -209,13 +249,19 @@ export class ServerInfo {
     (this.opener.isConnected && !this.opener.closest('[hidden]') ? this.opener : this.button).focus();
   }
 
-  private cancel(): void { this.request++; this.controller?.abort(); this.controller = undefined; }
+  private cancel(): void {
+    this.request++; this.controller?.abort(); this.controller = undefined;
+    this.offerController?.abort(); this.offerController = undefined;
+    this.offers.clear(); this.dismissSwitch();
+    this.codeInput.value = ''; this.codeInput.disabled = false; this.unlock.disabled = false;
+  }
 
   private showSaved(): void {
     const active = document.activeElement;
     const refocus = active === this.retry || active === this.refresh || active === this.filter || this.list.contains(active);
     this.cancel();
     this.details.replaceChildren();
+    this.managementForm.hidden = true; this.managementStatus.hidden = true;
     this.reachability.clear();
     this.instances = this.options?.saved();
     this.serversHeading.textContent = 'Last known Markport servers';
@@ -276,12 +322,18 @@ export class ServerInfo {
     this.listMessage.textContent = info.instancesError ?? (info.instances ? '' : 'Server discovery is unavailable.');
     this.retry.hidden = !info.instancesError;
     this.instances = info.instances;
+    if (info.management?.id !== this.management?.id) {
+      this.managementCode = info.management?.access === 'code' ? readRestartCode(info.management.id) : undefined;
+    }
+    this.management = info.management;
+    this.managementStatus.hidden = true;
+    this.managementForm.hidden = this.management?.access !== 'code' || !!this.managementCode;
     this.renderInstances(selectedURL);
   }
 
   private renderInstances(selectedURL?: string): void {
     this.list.replaceChildren();
-    this.reachabilityLabels.clear();
+    this.reachabilityLabels.clear(); this.offerSlots.clear();
     const query = this.filter.value.trim().toLowerCase();
     for (const instance of this.instances ?? []) {
       const pid = !this.savedOnly && instance.pid !== undefined ? String(instance.pid) : '';
@@ -298,6 +350,12 @@ export class ServerInfo {
         instance.current ? 'Current' : '',
       ].filter(Boolean).join(' · ');
       row.append(name, details);
+      if (!this.savedOnly && instance.restartId && this.canManage()) {
+        const slot = document.createElement('span'); slot.className = 'server-info-version-offer'; slot.hidden = true;
+        this.offerSlots.set(instance.restartId, slot);
+        row.append(slot);
+        this.renderOffer(instance.restartId);
+      }
       if (this.savedOnly && instance.url) {
         const label = document.createElement('span');
         label.className = 'server-info-instance-details';
@@ -310,6 +368,201 @@ export class ServerInfo {
     }
     const links = [...this.list.querySelectorAll('a')];
     this.select(links.find((link) => link.href === selectedURL) ?? links[0]);
+  }
+
+  private setRestartNotice(message: string): void {
+    this.restartNotice.hidden = !message;
+    this.restartNotice.textContent = message;
+  }
+
+  private initManagement(): void {
+    this.managementForm.className = 'server-info-management-form'; this.managementForm.hidden = true;
+    const label = document.createElement('label');
+    this.codeInput.id = 'server-info-management-code'; label.htmlFor = this.codeInput.id; label.textContent = 'Server management code';
+    const help = createToolHelpButton('Server management code help',
+      'Run markport --lan --manage-servers on the server you want to manage from. Enter the code printed in that terminal.');
+    const caption = document.createElement('span'); caption.className = 'server-info-management-caption';
+    caption.append(label, help);
+    this.codeInput.type = 'password'; this.codeInput.autocomplete = 'off'; this.codeInput.spellcheck = false;
+    this.codeInput.required = true;
+    this.unlock.type = 'submit'; this.unlock.textContent = 'Unlock';
+    this.managementForm.append(caption, this.codeInput, this.unlock);
+    this.managementForm.addEventListener('submit', (event) => {
+      event.preventDefault(); void this.unlockManagement();
+    });
+    this.managementStatus.setAttribute('role', 'status'); this.managementStatus.hidden = true;
+
+    this.switchPanel.className = 'server-info-confirm-switch'; this.switchPanel.hidden = true;
+    const heading = document.createElement('h3'); heading.id = 'server-info-switch-heading'; heading.textContent = 'Switch version';
+    this.switchPanel.setAttribute('aria-labelledby', heading.id);
+    this.cancelSwitch.type = 'button'; this.cancelSwitch.textContent = 'Cancel';
+    this.cancelSwitch.addEventListener('click', () => this.dismissSwitch(true));
+    this.confirmSwitch.type = 'button'; this.confirmSwitch.textContent = 'Restart and switch';
+    this.confirmSwitch.addEventListener('click', () => {
+      if (this.pendingSwitch) void this.restartInstance(this.pendingSwitch.offer);
+    });
+    const controls = document.createElement('div'); controls.className = 'server-info-actions';
+    controls.append(this.cancelSwitch, this.confirmSwitch);
+    this.switchPanel.append(heading, this.switchSummary, this.switchNote, controls);
+  }
+
+  private setManagementStatus(message: string): void {
+    this.managementStatus.hidden = !message;
+    this.managementStatus.textContent = message;
+  }
+
+  private canManage(): boolean {
+    return this.management?.access === 'local' || (this.management?.access === 'code' && !!this.managementCode);
+  }
+
+  private async unlockManagement(): Promise<void> {
+    const management = this.management;
+    if (management?.access !== 'code' || this.unlock.disabled || !this.controller || this.savedOnly) return;
+    const code = normalizeRestartCode(this.codeInput.value);
+    if (!code) {
+      this.setManagementStatus('Enter the management code shown in the Markport terminal.');
+      this.codeInput.focus();
+      return;
+    }
+    const { signal } = this.controller;
+    this.unlock.disabled = true; this.codeInput.disabled = true;
+    try {
+      const reply = await requestRestart(code, { action: 'authorize' }, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
+      if (signal.aborted || this.management !== management) return;
+      if (reply.state !== 'authorized') throw new Error('Invalid authorization response');
+      this.managementCode = code;
+      saveRestartCode(management.id, code);
+      this.codeInput.value = '';
+      this.refresh.focus();
+      this.managementForm.hidden = true;
+      this.renderInstances(this.selectedURL);
+      void this.checkInstalledVersions();
+    } catch (error) {
+      if (signal.aborted) return;
+      this.setManagementStatus(error instanceof RestartRequestError && error.denied
+        ? 'That management code did not match. Check the Markport terminal.' : 'Could not unlock server management.');
+    } finally {
+      if (!signal.aborted) {
+        this.unlock.disabled = false; this.codeInput.disabled = false;
+        if (!this.managementForm.hidden) this.codeInput.focus();
+      }
+    }
+  }
+
+  private async checkInstalledVersions(): Promise<void> {
+    const management = this.management;
+    if (!management || !this.canManage() || this.savedOnly) return;
+    const entries = this.instances?.flatMap((instance) => instance.restartId ? [{ instance, target: instance.restartId }] : []) ?? [];
+    if (!entries.length) return;
+    this.offerController?.abort();
+    const controller = new AbortController(); this.offerController = controller;
+    const signal = controller.signal;
+    const code = management.access === 'code' ? this.managementCode : undefined;
+    this.setManagementStatus('Checking installed versions…');
+    let index = 0; let failures = 0; let denied = false;
+    const worker = async (): Promise<void> => {
+      while (!signal.aborted && !denied && index < entries.length) {
+        const entry = entries[index++];
+        try {
+          const reply = await requestRestart(code, { action: 'check', target: entry.target },
+            AbortSignal.any([signal, AbortSignal.timeout(16_000)]));
+          if (signal.aborted) return;
+          if (reply.state === 'available' && reply.current === entry.instance.version && reply.installed) {
+            this.offers.set(entry.target, { ...entry, version: reply.installed });
+            this.renderOffer(entry.target);
+          } else if (reply.state !== 'unavailable') failures++;
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof RestartRequestError && error.denied) denied = true;
+          else failures++;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(entries.length, 4) }, worker));
+    if (signal.aborted) return;
+    if (denied && management.access === 'code') {
+      this.forgetManagementCode(management);
+      this.setManagementStatus('Enter the current code from the Markport terminal.');
+    } else if (denied || failures) {
+      this.setManagementStatus('Some installed versions could not be checked. Use Refresh to try again.');
+    } else {
+      this.setManagementStatus(this.offers.size ? '' : 'No newer installed versions found.');
+    }
+  }
+
+  private forgetManagementCode(management: RestartManagement): void {
+    if (this.management !== management || this.savedOnly) return;
+    this.managementCode = undefined; saveRestartCode(management.id);
+    this.offers.clear(); this.dismissSwitch();
+    this.managementForm.hidden = false;
+    this.renderInstances(this.selectedURL);
+  }
+
+  private renderOffer(target: string): void {
+    const slot = this.offerSlots.get(target);
+    const offer = this.offers.get(target);
+    if (!slot || !offer || !this.canManage()) return;
+    const versions = document.createElement('span'); versions.className = 'server-info-version-pair';
+    versions.textContent = `${offer.instance.version} → ${offer.version}`;
+    const action = document.createElement('button');
+    action.type = 'button'; action.className = 'server-info-restart'; action.textContent = 'Switch version…';
+    action.disabled = !!this.restartController || !this.restartReload.hidden;
+    action.addEventListener('click', () => {
+      if (action.disabled) return;
+      this.pendingSwitch = { offer, trigger: action };
+      this.switchSummary.textContent = `${offer.instance.rootPath} — ${offer.instance.version} → ${offer.version}`;
+      this.switchNote.textContent = offer.instance.current
+        ? 'Markport will restart at the same URL. This tab will briefly lose its connection.'
+        : 'Markport will restart at the same URL.';
+      this.switchPanel.hidden = false;
+      this.cancelSwitch.focus();
+    });
+    slot.hidden = false; slot.replaceChildren(versions, action);
+  }
+
+  private dismissSwitch(restoreFocus = false): void {
+    const trigger = this.pendingSwitch?.trigger;
+    this.pendingSwitch = undefined;
+    this.switchPanel.hidden = true;
+    if (restoreFocus) (trigger?.isConnected ? trigger : this.filter).focus();
+  }
+
+  private async restartInstance(offer: SwitchOffer): Promise<void> {
+    const management = this.management;
+    if (!management || !this.canManage() || this.savedOnly || this.restartController) return;
+    const code = management.access === 'code' ? this.managementCode : undefined;
+    const controller = new AbortController(); this.restartController = controller;
+    const buttons = (): NodeListOf<HTMLButtonElement> => this.list.querySelectorAll('.server-info-restart');
+    for (const button of buttons()) button.disabled = true;
+    this.dismissSwitch();
+    const { instance, target, version } = offer;
+    this.setRestartNotice(`Restarting Markport for ${instance.rootPath}…`);
+    this.restartNotice.focus();
+    try {
+      const result = await confirmRestart(code, target, version, controller.signal);
+      if (this.disposed) return;
+      if (result.state === 'succeeded' && result.installed === version) {
+        this.setRestartNotice(`Markport for ${instance.rootPath} is now running ${result.installed}.`);
+        if (instance.current) {
+          this.restartReload.hidden = false;
+          if (this.dialog.open) this.restartReload.focus();
+        } else {
+          await this.reloadIfOpen();
+        }
+      } else {
+        this.setRestartNotice(result.message ?? 'Could not verify the restart. Check Server info or the Markport terminal.');
+        await this.reloadIfOpen();
+      }
+    } catch (error) {
+      if (this.disposed) return;
+      if (error instanceof RestartRequestError && error.denied && management.access === 'code') {
+        this.forgetManagementCode(management);
+      }
+      this.setRestartNotice(error instanceof RestartRequestError ? error.message : 'Could not verify the restart.');
+    } finally {
+      this.restartController = undefined;
+      for (const button of buttons()) button.disabled = !this.restartReload.hidden;
+    }
   }
 
   private select(link?: HTMLAnchorElement): void {

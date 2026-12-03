@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { createToolButton, setToolButton, toolFeedback } from '../src/toolButtons';
+import { createToolButton, createToolHelpButton, setToolButton, toolFeedback } from '../src/toolButtons';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -28,6 +28,24 @@ describe('document tool buttons', () => {
     button.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: tooltip }));
     tooltip.dispatchEvent(new MouseEvent('mouseenter')); expect(tooltip.isConnected).toBe(true);
     tooltip.dispatchEvent(new MouseEvent('mouseleave')); expect(tooltip.isConnected).toBe(false);
+  });
+
+  it('shows help on activation, dismisses it on Escape and does not keep it when its form hides', async () => {
+    const form = document.createElement('form'); document.body.append(form);
+    const help = createToolHelpButton('Management help', 'Start Markport with --manage-servers.');
+    form.append(help); help.click();
+    const tooltip = document.querySelector('[role="tooltip"]')!;
+    expect(tooltip.textContent).toBe('Start Markport with --manage-servers.');
+    expect(help.getAttribute('aria-label')).toBe('Management help');
+    expect(help.getAttribute('aria-describedby')).toBe(tooltip.id);
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    help.dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(true);
+    expect(tooltip.isConnected).toBe(false);
+    help.click();
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+    form.hidden = true; await Promise.resolve();
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
   });
 
   it('removes a tooltip when its button is removed or its dialog closes', async () => {

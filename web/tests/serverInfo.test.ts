@@ -8,7 +8,9 @@ const flush = async () => { await new Promise((resolve) => setTimeout(resolve, 0
 let controller: ServerInfo;
 let button: HTMLButtonElement;
 const dialog = () => document.querySelector<HTMLDialogElement>('#server-info-dialog')!;
-const click = (text: string) => [...dialog().querySelectorAll('button')].find((item) => item.textContent === text)!.click();
+const action = (text: string) => [...dialog().querySelectorAll('button')].find((item) => item.textContent === text)!;
+const click = (text: string) => action(text).click();
+const searchFilter = () => dialog().querySelector<HTMLInputElement>('#server-info-filter')!;
 
 beforeEach(() => {
   document.body.replaceChildren();
@@ -50,7 +52,7 @@ describe('server info', () => {
     expect(links[1].closest('li')?.textContent).toContain('No response');
     expect(dialog().textContent).toContain('Local access only');
     expect(fetch).toHaveBeenCalledWith(live.url, expect.objectContaining({ mode: 'no-cors', cache: 'no-store' }));
-    const filter = dialog().querySelector('input')!;
+    const filter = searchFilter();
     expect(document.activeElement).toBe(filter);
     filter.value = 'live'; filter.dispatchEvent(new Event('input'));
     const link = dialog().querySelector('a')!;
@@ -115,7 +117,7 @@ describe('server info', () => {
       .mockResolvedValue(response({ ...info, instances: [current] }));
     vi.stubGlobal('fetch', fetch);
     button.click(); await flush();
-    const section = dialog().querySelector('section')!;
+    const section = dialog().querySelector('.server-info-servers')!;
     const links = [...section.querySelectorAll('a')];
     expect(links.map((link) => link.getAttribute('href'))).toEqual([current.url, first.url]);
     expect(links[1].textContent).toBe(first.rootPath);
@@ -138,7 +140,7 @@ describe('server info', () => {
     button.click(); await flush();
     expect(dialog().querySelectorAll('dd')).toHaveLength(4);
     expect(dialog().textContent).toContain('Cannot load the complete server list');
-    expect(dialog().querySelector('section a')).not.toBeNull();
+    expect(dialog().querySelector('.server-info-servers a')).not.toBeNull();
     click('Retry'); await flush(); expect(dialog().textContent).not.toContain('Cannot load the complete server list');
   });
 
@@ -146,7 +148,7 @@ describe('server info', () => {
     vi.stubGlobal('fetch', async () => response({ ...info, instances: [{ rootPath: '/bad', version: 'dev', url, current: false }] }));
     button.click(); await flush();
     expect(dialog().querySelectorAll('dd')).toHaveLength(4);
-    expect(dialog().querySelector('section a')).toBeNull();
+    expect(dialog().querySelector('.server-info-servers a')).toBeNull();
     expect(dialog().textContent).toContain('Server discovery is unavailable');
   });
 
@@ -163,14 +165,14 @@ describe('server info', () => {
       { ...other, url: '', unavailableReason: 'Local access only' }, other] }));
     controller.open(); await flush();
     const links = [...dialog().querySelectorAll('a')];
-    expect(document.activeElement).toBe(dialog().querySelector('input'));
+    expect(document.activeElement).toBe(searchFilter());
     links[0].focus();
     expect(press('ArrowUp').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(links[0]);
     press('ArrowDown'); expect(document.activeElement).toBe(links[1]);
     press('ArrowDown'); expect(document.activeElement).toBe(links[1]);
     press('ArrowUp'); expect(document.activeElement).toBe(links[0]);
-    const close = dialog().querySelector<HTMLButtonElement>('.server-info-actions button:last-child')!;
+    const close = action('Close');
     close.focus(); press('ArrowUp'); expect(document.activeElement).toBe(links[1]);
     close.focus(); press('ArrowDown'); expect(document.activeElement).toBe(links[0]);
     for (const options of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isComposing: true }, { keyCode: 229 }]) {
@@ -184,7 +186,7 @@ describe('server info', () => {
     vi.stubGlobal('fetch', () => new Promise<Response>((done) => { resolve = done; }));
     controller.open();
     dialog().tabIndex = -1; dialog().focus();
-    const close = dialog().querySelector<HTMLButtonElement>('.server-info-actions button:last-child')!;
+    const close = action('Close');
     close.focus();
     resolve(response({ ...info, instances: [current] })); await flush();
     expect(document.activeElement).toBe(close);
@@ -215,7 +217,7 @@ describe('server info', () => {
     expect(press('ArrowDown').defaultPrevented).toBe(false); expect(document.activeElement).toBe(input);
   });
 
-  const filter = () => dialog().querySelector<HTMLInputElement>('#server-info-filter')!;
+  const filter = searchFilter;
   const type = (value: string) => { filter().value = value; filter().dispatchEvent(new Event('input')); };
 
   it.each(['Escape', 'Close', 'cancel'])('reopens before the queued close event after %s without losing focus or aborting the new request', async (action) => {

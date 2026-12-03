@@ -165,3 +165,18 @@ func TestTitleOption(t *testing.T) {
 		t.Fatalf("help: %d %s %s", code, out.String(), errout.String())
 	}
 }
+
+func TestManageServersStartupOption(t *testing.T) {
+	o, err := Parse([]string{"notes", "--lan", "--manage-servers"})
+	if err != nil || !o.ManageServers || o.Host != "0.0.0.0" || o.Directory != "notes" {
+		t.Fatalf("unexpected options: %+v %v", o, err)
+	}
+	for _, args := range [][]string{
+		{"--manage-servers", "--manage-servers"}, {"--manage-servers", "--version"},
+		{"--manage-servers", "--update"}, {"--manage-servers", "--check-update"}, {"--manage-servers", "--list-servers"},
+	} {
+		if _, err := Parse(args); err == nil {
+			t.Fatalf("unexpectedly accepted %v", args)
+		}
+	}
+}

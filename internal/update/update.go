@@ -139,6 +139,19 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
+// StableVersion reports whether v is a canonical official release version.
+func StableVersion(v string) bool { return stableVersion.MatchString(v) }
+
+// IsNewerStable compares two canonical stable release versions.
+func IsNewerStable(current, installed string) bool {
+	return StableVersion(current) && StableVersion(installed) && compareVersions(current, installed) < 0
+}
+
+// InstalledVersion runs only --version at the given installation path.
+func InstalledVersion(ctx context.Context, path string) (string, error) {
+	return executableVersion(ctx, path)
+}
+
 // Update verifies a newer stable release and replaces only the running executable.
 func (u *Updater) Update(ctx context.Context) (Result, error) {
 	r := Result{Current: u.version}

@@ -19,6 +19,17 @@ export function createToolButton(icon: IconName, label: string): HTMLButtonEleme
   return button;
 }
 
+export function createToolHelpButton(label: string, description: string): HTMLButtonElement {
+  const button = createToolButton('info', label);
+  button.classList.add('tool-help');
+  button.dataset.tooltip = description;
+  button.addEventListener('click', () => {
+    button.focus();
+    tooltips.get(button)?.refresh(true);
+  });
+  return button;
+}
+
 export function toolFeedback(button: HTMLButtonElement, message?: string): void {
   if (message) button.dataset.feedback = message;
   else delete button.dataset.feedback;
@@ -29,6 +40,8 @@ function attachTooltip(button: HTMLButtonElement): void {
   let hovered = false; let focused = false; let dismissed = false;
   let tooltip: HTMLDivElement | undefined;
   let observer: MutationObserver | undefined;
+  const unavailable = (): boolean =>
+    !button.isConnected || button.closest('dialog')?.open === false || !!button.closest('[hidden]');
   const hide = (): void => {
     tooltip?.remove(); tooltip = undefined;
     button.removeAttribute('aria-describedby');
@@ -46,14 +59,15 @@ function attachTooltip(button: HTMLButtonElement): void {
   };
   const reposition = (): void => {
     const rect = button.getBoundingClientRect();
-    if (!button.isConnected || rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) hide();
+    if (unavailable() || rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth) hide();
     else position();
   };
   const refresh = (reveal = false): void => {
     if (reveal) dismissed = false;
-    if (!button.isConnected || button.closest('dialog')?.open === false || dismissed || (!hovered && !focused && !button.dataset.feedback)) { hide(); return; }
+    if (unavailable() || dismissed || (!hovered && !focused && !button.dataset.feedback)) { hide(); return; }
     if (!tooltip) {
       tooltip = document.createElement('div'); tooltip.className = 'tool-tooltip';
+      if (button.classList.contains('tool-help')) tooltip.classList.add('tool-help-tooltip');
       tooltip.id = `tool-tooltip-${++serial}`; tooltip.setAttribute('role', 'tooltip');
       tooltip.setAttribute('popover', 'manual');
       (button.closest('dialog') ?? document.body).append(tooltip);
@@ -64,13 +78,17 @@ function attachTooltip(button: HTMLButtonElement): void {
       window.addEventListener('resize', reposition);
       document.addEventListener('scroll', reposition, true);
       document.addEventListener('keydown', escape, true);
-      observer = new MutationObserver(() => { if (!button.isConnected || button.closest('dialog')?.open === false) hide(); });
-      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] });
+      observer = new MutationObserver(() => { if (unavailable()) hide(); });
+      observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open', 'hidden'] });
     }
     tooltip.textContent = button.dataset.feedback ?? button.dataset.tooltip ?? '';
     position();
   };
-  const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') { dismissed = true; hide(); } };
+  const escape = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') return;
+    if (tooltip && button.classList.contains('tool-help')) event.preventDefault();
+    dismissed = true; hide();
+  };
   button.addEventListener('mouseenter', () => { hovered = true; dismissed = false; refresh(); });
   button.addEventListener('mouseleave', (event) => {
     if (event.relatedTarget === tooltip) return;

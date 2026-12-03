@@ -16,13 +16,16 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/markport/markport/internal/restart"
 )
 
 type Record struct {
-	ID   string `json:"id"`
-	PID  int    `json:"pid"`
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	ID      string            `json:"id"`
+	PID     int               `json:"pid"`
+	Host    string            `json:"host"`
+	Port    int               `json:"port"`
+	Control *restart.Endpoint `json:"control,omitempty"`
 }
 
 type Info struct {
@@ -38,6 +41,7 @@ type Instance struct {
 	URL               string `json:"url"`
 	Current           bool   `json:"current"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
+	RestartID         string `json:"restartId,omitempty"`
 }
 
 type Registry struct{ Directory string }
@@ -86,19 +90,37 @@ func (r *Registry) Register(record Record) (func(), error) {
 
 func validRecord(record Record) bool {
 	addr, err := netip.ParseAddr(record.Host)
-	if err != nil || !addr.Is4() || record.Port < 1 || record.Port > 65535 || len(record.ID) != 32 || record.PID < 1 {
-		return false
+	return err == nil && addr.Is4() && record.Port > 0 && record.Port <= 65535 && restart.ValidID(record.ID) && record.PID > 0 &&
+		(record.Control == nil || record.Control.Valid())
+}
+
+// Control looks up a same-user control endpoint by instance ID, never by URL or PID.
+func (r *Registry) Control(id string) (restart.Endpoint, error) {
+	if !restart.ValidID(id) {
+		return restart.Endpoint{}, errors.New("invalid instance ID")
 	}
-	for _, c := range record.ID {
-		if !strings.ContainsRune("0123456789abcdef", c) {
-			return false
-		}
+	path := filepath.Join(r.Directory, id+".json")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return restart.Endpoint{}, errors.New("instance is no longer registered")
 	}
-	return true
+	f, err := os.Open(path)
+	if err != nil {
+		return restart.Endpoint{}, err
+	}
+	defer f.Close()
+	var record Record
+	if json.NewDecoder(io.LimitReader(f, 4096)).Decode(&record) != nil || !validRecord(record) || record.ID != id || record.Control == nil {
+		return restart.Endpoint{}, errors.New("instance does not support restart")
+	}
+	return *record.Control, nil
 }
 
 func Link(record Record, info Info, current bool, requestHost string) Instance {
 	item := Instance{Info: info, Current: current, Port: record.Port, PID: record.PID}
+	if record.Control != nil {
+		item.RestartID = record.ID
+	}
 	host, _, err := net.SplitHostPort(requestHost)
 	if err != nil {
 		host = requestHost
