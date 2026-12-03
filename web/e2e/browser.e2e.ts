@@ -744,6 +744,17 @@ test('theme colors follow the selected theme and HTML keeps document colors', as
   }
 });
 
+async function servingPID(port: number): Promise<number> {
+  // A release build can serve HTTP from a worker rather than the CLI process
+  // that the test spawned. Check the values reported for the serving instance.
+  const response = await fetch(`http://127.0.0.1:${port}/api/info`);
+  expect(response.ok).toBe(true);
+  const { pid } = await response.json() as { pid: number };
+  expect(Number.isSafeInteger(pid)).toBe(true);
+  expect(pid).toBeGreaterThan(0);
+  return pid;
+}
+
 test('server info shows actual startup details and returns keyboard focus', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
   const button = page.getByRole('button', { name: 'Server info', exact: true });
@@ -758,7 +769,7 @@ test('server info shows actual startup details and returns keyboard focus', asyn
   await expect(button).toHaveAttribute('title', /Ctrl\+I/);
   await expect(dialog.locator('dd')).toHaveText([
     await realpath(directory), process.cwd(), execFileSync(resolve('../dist/markport'), ['--version'], { encoding: 'utf8' }).trim(), `http://127.0.0.1:${port}`,
-    String(serverProcess.pid),
+    String(await servingPID(port)),
   ]);
   await page.keyboard.press('Escape'); await expect(dialog).toBeHidden(); await expect(button).toBeFocused();
   await button.click(); await expect(dialog.locator('dd')).toHaveCount(5);
@@ -785,13 +796,14 @@ test('server info updates another server after a branch switch and shutdown', as
     await expect.poll(async () => {
       try { return (await fetch(`http://127.0.0.1:${otherPort}/api/instance`)).ok; } catch { return false; }
     }).toBe(true);
+    const otherPID = await servingPID(otherPort);
     await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
     await page.keyboard.press('Control+i');
     const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
     const link = dialog.getByRole('link', { name: otherRoot, exact: true });
     await expect(link).toHaveAttribute('href', `http://127.0.0.1:${otherPort}/`);
     const otherRow = dialog.getByRole('listitem').filter({ has: page.getByRole('link', { name: otherRoot, exact: true }) });
-    await expect(otherRow).toContainText(`Git feature/server-info · PID ${other.pid}`);
+    await expect(otherRow).toContainText(`Git feature/server-info · PID ${otherPID}`);
     await page.screenshot({ path: testInfo.outputPath('running-servers.png') });
     const currentLink = dialog.getByRole('link', { name: await realpath(directory), exact: true });
     await expect(dialog.getByRole('searchbox', { name: serverFilterLabel })).toBeFocused();
@@ -823,7 +835,7 @@ test('server info updates another server after a branch switch and shutdown', as
     await expect(page.locator('#content h1')).toHaveText('Other server');
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(dialog.locator('dd').first()).toHaveText(otherRoot);
-    await expect(otherRow).toContainText(`Git feature/switched · PID ${other.pid} · Current`);
+    await expect(otherRow).toContainText(`Git feature/switched · PID ${otherPID} · Current`);
     await page.goBack();
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(link).toBeVisible();
@@ -927,11 +939,12 @@ test('moves to another Markport in the same tab from the startup list after a re
     await expect.poll(async () => {
       try { return (await fetch(`${otherOrigin}/api/instance`)).ok; } catch { return false; }
     }).toBe(true);
+    const otherPID = await servingPID(otherPort);
     const startup = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/info' && response.ok());
     await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
     const otherRoot = await realpath(otherDirectory);
     expect((await (await startup).json()).instances).toContainEqual(expect.objectContaining({
-      rootPath: otherRoot, branch: 'feature/failover', pid: other.pid,
+      rootPath: otherRoot, branch: 'feature/failover', pid: otherPID,
     }));
     await expect(page.locator('#content h1').first()).toHaveText('Demo');
     await stopServer(); sourceStopped = true;
@@ -944,10 +957,10 @@ test('moves to another Markport in the same tab from the startup list after a re
     await expect(link).toHaveAttribute('href', `${otherOrigin}/`);
     await expect(dialog.getByRole('link', { name: await realpath(directory), exact: true })).toHaveCount(0);
     await expect(link.locator('..')).toContainText('Responded (not verified as Markport)');
-    await expect(link.locator('..')).not.toContainText(`PID ${other.pid}`);
+    await expect(link.locator('..')).not.toContainText(`PID ${otherPID}`);
     await page.screenshot({ path: testInfo.outputPath('last-known-servers.png') });
     const filter = dialog.getByRole('searchbox', { name: 'Filter by directory or branch' });
-    await filter.fill(String(other.pid));
+    await filter.fill(String(otherPID));
     await expect(link).toHaveCount(0);
     await filter.fill('FEATURE/FAIL');
     await expect(link).toBeVisible();
