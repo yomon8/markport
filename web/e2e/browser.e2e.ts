@@ -1818,6 +1818,26 @@ test('scrolls long code and table lines inside narrow panes', async ({ page }) =
   await scrollToEnd('#right-content .table-wrap');
 });
 
+test('renders explicit line breaks in table cells and copies the original Markdown', async ({ page, context }) => {
+  const table = '| Heading<br />Subtitle |\n|---|\n| 1行目<br />2行目 |\n';
+  await writeFile(join(directory, 'table-break.md'), table);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`http://127.0.0.1:${port}/?path=table-break.md&right=table-break.md`);
+
+  for (const pane of ['#content', '#right-content']) {
+    const header = page.locator(`${pane} th`);
+    const cell = page.locator(`${pane} td`);
+    await expect(header.locator('br')).toHaveCount(1);
+    await expect(cell).toHaveCSS('white-space', 'nowrap');
+    expect(await cell.innerText()).toBe('1行目\n2行目');
+  }
+
+  const copy = page.locator('#content .table-frame').getByRole('button', { name: 'Copy', exact: true });
+  await copy.click();
+  await expect(copy).toHaveAttribute('data-feedback', 'Copied');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(table);
+});
+
 test('scrolls large tables, wraps cells on request, and expands them into an overlay', async ({ page }) => {
   const sentence = 'A fairly long sentence that should wrap inside its table cell';
   const wide = `| ${Array.from({ length: 8 }, (_, index) => `Column ${index}`).join(' | ')} |\n|${'---|'.repeat(8)}\n| ${Array.from({ length: 8 }, () => sentence).join(' | ')} |\n| [Link](small.md) |${' x |'.repeat(7)}`;

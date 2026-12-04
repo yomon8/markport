@@ -116,7 +116,7 @@ markport ./notes --lan --auto-port
 
 Click a folder in the file's breadcrumb path to reveal it in the sidebar, use **Collapse all** beside **Search files** to close all open folders, and drag the sidebar divider to adjust its width. Markdown files with three or more headings show a **Contents** outline that highlights the current section.
 
-To link to a fixed location in Markdown, put `<a id="recovery"></a>` on its own line and link to it with `[Jump to recovery](#recovery)`. IDs are case-sensitive and can contain letters, marks, numbers, and `-`, `_`, `.`, or `:`. The tag must be empty and have no other attributes. Other raw HTML remains disabled in Markdown previews. In the main pane, links from other Markdown files and direct URLs with the fragment also work. In the right pane and Paste Markdown, these links jump within the same preview. Explicit anchors are not supported in print or PDF output.
+To link to a fixed location in Markdown, put `<a id="recovery"></a>` on its own line and link to it with `[Jump to recovery](#recovery)`. IDs are case-sensitive and can contain letters, marks, numbers, and `-`, `_`, `.`, or `:`. The tag must be empty and have no other attributes. Raw HTML remains disabled in Markdown previews except for these anchors and line breaks in table cells. In the main pane, links from other Markdown files and direct URLs with the fragment also work. In the right pane and Paste Markdown, these links jump within the same preview. Explicit anchors are not supported in print or PDF output.
 
 **Search files** matches file names and paths, including files inside closed folders. Git-ignored files remain searchable but rank below other matches. Append a positive line number, such as `path/to/file.md:123`, to jump to that line. Markdown and HTML line targets open in **Source** view.
 
@@ -139,6 +139,8 @@ Tables, code blocks, and Mermaid diagrams stay within the same column as the tex
 ### Code, tables, Mermaid diagrams, and LaTeX math
 
 Use **Wrap lines** in a code block or source view to wrap long lines, and **Copy** to copy the code. Markdown tables have **Copy** to copy their original Markdown, plus **Wrap cells** and **Expand** for wide tables; wide tables scroll horizontally and show edge hints when more content is available. Wrapping choices are saved in this browser and apply to both split panes and pasted Markdown.
+
+To force a line break inside a Markdown table cell, write `First line<br />Second line` on the same source line. The break works even when **Wrap cells** is off.
 
 Mermaid diagrams have **Copy**, **Source**, and **Expand** controls. Copy copies the diagram definition without code fences. In the expanded view, drag to pan, use the zoom buttons or a pinch gesture to zoom, and choose **Fit diagram** or **100%** to reset the scale.
 

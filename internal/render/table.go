@@ -1,13 +1,16 @@
 package render
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	tableast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // Capture paragraph segments before GFM discards table delimiters and spacing.
@@ -55,4 +58,33 @@ func (tableSourceTransformer) Transform(node *ast.Paragraph, reader text.Reader,
 			break
 		}
 	}
+}
+
+var bareBreakTag = regexp.MustCompile(`(?i)^<br[ \t]*/?>$`)
+
+type tableBreakRenderer struct{}
+
+func (tableBreakRenderer) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
+	r.Register(ast.KindRawHTML, renderTableBreak)
+}
+
+func renderTableBreak(w util.BufWriter, source []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	if !entering {
+		return ast.WalkSkipChildren, nil
+	}
+	segments := n.(*ast.RawHTML).Segments
+	if segments.Len() == 1 {
+		segment := segments.At(0)
+		if bareBreakTag.Match(segment.Value(source)) {
+			for parent := n.Parent(); parent != nil; parent = parent.Parent() {
+				if parent.Kind() == tableast.KindTableCell {
+					_, err := w.WriteString("<br>")
+					return ast.WalkSkipChildren, err
+				}
+			}
+		}
+	}
+	// Preserve Goldmark's safe default for all other inline HTML.
+	_, err := w.WriteString("<!-- raw HTML omitted -->")
+	return ast.WalkSkipChildren, err
 }
