@@ -7,8 +7,6 @@
 
 [English](README.md) · [リポジトリ](https://github.com/yomon8/markport) · [リリース](https://github.com/yomon8/markport/releases)
 
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/yomon8/markport/badge)](https://scorecard.dev/viewer/?uri=github.com/yomon8/markport)
-
 Markport は、AI エージェントの出力をブラウザで確認する、ローカル・読み取り専用の Markdown ビューアです。フォルダ内の Markdown・HTML・コード・画像・PDF を並べてプレビューし、Git 差分や履歴も確認できます。CLI にディレクトリを指定するだけで、ファイルを書き換えずに閲覧できます。
 
 <img src="docs/screenshots/content-search.png" alt="Markdown ファイルと本文検索の結果を表示した Markport" width="1280" height="800">
@@ -333,7 +331,7 @@ markport ./notes --lan --port 3000
 > [!WARNING]
 > LAN 公開には認証と TLS がありません。ポートに接続できる人は誰でも、除外対象以外のドットファイルも含めて、選択したディレクトリを閲覧できます。
 
-脆弱性の非公開報告については [セキュリティポリシー](SECURITY.md)をご覧ください。OpenSSF Scorecard は、このリポジトリの開発・配布の運用を評価する指標です。個々の配布版の安全性や、脆弱性がないことを保証するものではありません。
+脆弱性の非公開報告については [セキュリティポリシー](SECURITY.md)をご覧ください。
 
 ## 制限と自動更新の動作
 
