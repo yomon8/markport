@@ -7,6 +7,8 @@
 
 [日本語](README.ja.md) · [Repository](https://github.com/yomon8/markport) · [Releases](https://github.com/yomon8/markport/releases)
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/yomon8/markport/badge)](https://scorecard.dev/viewer/?uri=github.com/yomon8/markport)
+
 Markport is a local, read-only Markdown viewer that opens a folder in your browser to review AI agent output. Preview Markdown, HTML, code, images, and PDFs side by side, and inspect Git diffs and history. Point the CLI at a directory to start browsing without changing any files.
 
 <img src="docs/screenshots/content-search.png" alt="Markport showing a Markdown file and content search results" width="1280" height="800">
@@ -332,6 +334,8 @@ markport ./notes --lan --port 3000
 
 > [!WARNING]
 > LAN mode has no authentication or TLS. Anyone who can reach the port can browse the selected directory, including dotfiles other than the excluded directories.
+
+See the [security policy](SECURITY.md) for private vulnerability reporting. OpenSSF Scorecard evaluates this repository's development and release practices. It does not certify any particular release or guarantee that it is free of vulnerabilities.
 
 ## Limits and refresh behavior
 
