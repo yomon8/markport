@@ -464,9 +464,15 @@ test('shows print request failures and retries the original file', async ({ page
   await writeFile(join(directory, 'print-retry.md'), '# Retry document\n');
   await page.goto(`http://127.0.0.1:${port}/?path=print-retry.md`);
   await expect(page.locator('#content h1')).toHaveText('Retry document');
-  await page.route('**/api/file?path=print-retry.md', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Temporarily unavailable' }) }), { times: 1 });
+  const printURL = '**/api/file?path=print-retry.md';
+  await page.route(printURL, (route) => {
+    // A conditional auto-refresh may arrive before the print request.
+    if (route.request().headers()['if-none-match']) return route.continue();
+    return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ message: 'Temporarily unavailable' }) });
+  });
   await page.locator('#file-title').getByRole('button', { name: 'Print / Save as PDF' }).click();
   await expect(page.locator('.print-status')).toHaveText('Temporarily unavailable'); await expect(page.locator('#print-submit')).toBeDisabled();
+  await page.unroute(printURL);
   await page.getByRole('button', { name: 'Retry', exact: true }).click(); await expect(page.locator('#print-submit')).toBeEnabled();
   await expect(page.frameLocator('#print-view iframe').getByRole('heading', { name: 'Retry document' })).toBeVisible();
 });
@@ -1534,18 +1540,22 @@ test('searches text within a folder and opens the matching source line', async (
 });
 
 test('shows partial content results and cancels an active search', async ({ page }) => {
-  await writeFile(join(directory, 'content-limit.md'), 'needle\n'.repeat(101));
+  await writeFile(join(directory, 'content-limit.md'), 'continuation-needle\n'.repeat(101));
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
   await page.locator('#search-mode-contents').click();
-  await page.locator('#content-query').fill('needle');
+  await page.locator('#content-query').fill('continuation-needle');
   await page.locator('#content-search').getByRole('button', { name: 'Search' }).click();
-  await expect(page.locator('.content-search-status')).toContainText('Partial results: match limit reached.');
+  await expect(page.locator('.content-search-status')).toContainText('Paused. 100 matches');
   await expect(page.locator('.content-search-results a')).toHaveCount(100);
+  await page.getByRole('button', { name: 'Continue search' }).click();
+  await expect(page.locator('.content-search-results a')).toHaveCount(101);
+  await expect(page.locator('.content-search-results a').last()).toHaveAttribute('href', /#L101$/);
+  await expect(page.locator('#content-continue')).toBeHidden();
   await page.route('**/api/content-search?**', async (route) => {
     await new Promise((done) => setTimeout(done, 1000));
     await route.abort();
   });
-  await page.locator('#content-search').getByRole('button', { name: 'Search' }).click();
+  await page.locator('#content-search').getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.locator('.content-search-status')).toHaveText('Searching…');
   await page.locator('#content-search').getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('.content-search-status')).toHaveText('Search canceled.');

@@ -120,13 +120,15 @@ To link to a fixed location in Markdown, put `<a id="recovery"></a>` on its own 
 
 Select **File names** to search file names and paths, including files inside closed folders. Git-ignored files remain searchable but rank below other matches. Append a positive line number, such as `path/to/file.md:123`, to jump to that line. Markdown and HTML line targets open in **Source** view.
 
-Select **Contents** to search file text. Enter **Text to find**. Use **Filters** to set a folder relative to the browsing directory, include or exclude file patterns, or include Git-ignored files. Results are grouped by file and show each matching line with context. Opening a match keeps your place in the results. Use **Cancel** to stop a search. When a search hits a limit, the message names the limit and marks the results as partial.
+Select **Contents** to search file text. Enter **Text to find**. Use **Filters** to set a folder relative to the browsing directory, include or exclude file patterns, or include Git-ignored files. Markport shows progress and groups matching lines by file as it searches. Opening a match keeps your place in the results.
+
+Search pauses every 100 matching lines. Choose **Continue search** to append the next results, even within the same file. **Cancel** stops the scan and keeps the results so far. Changing the query or filters starts a fresh search the next time you select **Search**. If files change while paused, start a new search for up-to-date results.
 
 Focus the empty file name search to see up to ten recently opened files from this browsing folder. The list is stored in your browser. Choose **Clear** to erase it. Turning off **App settings → Remember recent files** clears this folder’s history and stops recording new entries.
 
 Use **Aa** to match case, **ab** to match whole words (including Unicode letters and digits), and **`.*`** for single-line regular expressions using Go's RE2 syntax. Invalid expressions show an error beside the search results. **Files to include** and **Files to exclude** accept up to 20 comma-separated patterns each, such as `*.md, docs/**`; patterns without `/` match file names, and `**` matches zero or more directories. Exclusions take priority. These options are saved in this browser.
 
-Content search skips Git-ignored files by default and reports how many were skipped. Enable **Include ignored files** to search them after other files. If Git is unavailable, all browsable files are searched. Searches stop after 30 seconds and return partial results when the time or another search limit is reached.
+Content search skips Git-ignored files by default and reports how many were skipped. Enable **Include ignored files** to search them after other files. If Git is unavailable, Git ignore rules do not apply. Search covers the selected folder without a time, file count, or total size limit. It skips binary files, images, PDFs, and files larger than 10 MiB.
 
 ### Split view
 

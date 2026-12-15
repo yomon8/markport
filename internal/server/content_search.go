@@ -39,6 +39,10 @@ func (s *Server) contentSearch(w http.ResponseWriter, r *http.Request) {
 		CaseSensitive: params.Get("case") == "1", WholeWord: params.Get("word") == "1", Regex: params.Get("regex") == "1",
 		Include: include, Exclude: exclude, Candidates: []string{},
 	}
+	if params.Get("stream") == "1" {
+		s.streamContentSearch(w, r, opts)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	// Validate the query and requested directory before walking the index.

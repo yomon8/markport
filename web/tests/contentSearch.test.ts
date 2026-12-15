@@ -15,7 +15,9 @@ function input(container: HTMLElement, id: string, value: string): void {
   const field = container.querySelector<HTMLInputElement>(`#content-${id}`)!;
   field.value = value; field.dispatchEvent(new Event('input'));
 }
-const response = (body: unknown, ok = true) => ({ ok, json: async () => body }) as Response;
+const response = (body: object, ok = true) => ok
+  ? new Response(JSON.stringify({ type: 'done', ...body }) + '\n')
+  : Response.json(body, { status: 400 });
 
 it('sends all options and navigates to a matching source line', async () => {
   const fetch = vi.fn().mockResolvedValue(response({
@@ -31,7 +33,7 @@ it('sends all options and navigates to a matching source line', async () => {
   container.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
   await vi.waitFor(() => expect(container.querySelector('.content-search-results a')).not.toBeNull());
   const params = new URL(fetch.mock.calls[0][0], location.href).searchParams;
-  expect(Object.fromEntries(params)).toEqual({ q: 'bug-\\d+', folder: 'docs', case: '1', word: '1', regex: '1', ignored: '1', include: '*.md, docs/**', exclude: '*.lock' });
+  expect(Object.fromEntries(params)).toEqual({ q: 'bug-\\d+', folder: 'docs', stream: '1', case: '1', word: '1', regex: '1', ignored: '1', include: '*.md, docs/**', exclude: '*.lock' });
   expect(container.querySelector('[role=status]')?.textContent).toBe('1 match in 1 file. 4 ignored files skipped.');
   container.querySelector<HTMLAnchorElement>('.content-search-results a')!.click();
   expect(navigate).toHaveBeenCalledOnce();
@@ -84,4 +86,68 @@ it('highlights matching text safely with mark elements including multibyte chara
   expect(line.textContent).toBe('😀 <b>Needle</b> end');
   expect(line.querySelector('mark')?.textContent).toBe('Needle');
   expect(line.querySelector('b')).toBeNull();
+});
+
+const sample = { path: 'docs/猫.md', line: 1, before: '', text: '猫', after: '' };
+const progress = { type: 'progress', filesScanned: 2001, ignoredSkipped: 0, bytesRead: 3000 };
+const matches = { ...progress, type: 'matches', matches: [sample] };
+const paused = { ...progress, type: 'paused', cursor: 'resume' };
+const records = (...events: object[]) => events.map((event) => JSON.stringify(event) + '\n').join('');
+
+it('shows progress and split UTF-8 records before completion, and retains results on cancellation', async () => {
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const stream = new ReadableStream<Uint8Array>({ start(controller) { source = controller; } });
+  const fetch = vi.fn().mockResolvedValue(new Response(stream));
+  vi.stubGlobal('fetch', fetch);
+  const { container } = await mount();
+  input(container, 'query', '猫');
+  container.querySelector('form')!.requestSubmit();
+  const status = container.querySelector('[role=status]')!;
+  const encoder = new TextEncoder();
+  source.enqueue(encoder.encode(records(progress)));
+  await vi.waitFor(() => expect(status.textContent).toContain('files scanned'));
+  expect(status.textContent).not.toContain('No results');
+  const bytes = encoder.encode(records(matches));
+  const offset = bytes.indexOf(0xe7) + 1;
+  source.enqueue(bytes.slice(0, offset));
+  source.enqueue(bytes.slice(offset));
+  await vi.waitFor(() => expect(container.querySelector('.match-line')?.textContent).toBe('猫'));
+  container.querySelector<HTMLButtonElement>('#content-cancel')!.click();
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+  source.enqueue(encoder.encode(records(matches, paused)));
+  source.close();
+  await vi.waitFor(() => expect(stream.locked).toBe(false));
+  expect(status.textContent).toContain('partial');
+  expect(container.querySelectorAll('a')).toHaveLength(1);
+  expect(container.querySelector<HTMLButtonElement>('#content-continue')!.hidden).toBe(true);
+});
+
+it('appends pages in place and discards the cursor after filters change', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(records(matches, paused)))
+    .mockResolvedValueOnce(new Response(records({ ...matches, matches: [{ ...sample, line: 2 }] }, paused)));
+  vi.stubGlobal('fetch', fetch);
+  const { container } = await mount();
+  input(container, 'query', '猫');
+  container.querySelector('form')!.requestSubmit();
+  const more = container.querySelector<HTMLButtonElement>('#content-continue')!;
+  await vi.waitFor(() => expect(more.hidden).toBe(false));
+  const group = container.querySelector<HTMLDetailsElement>('.content-search-results details')!;
+  group.open = false;
+  more.click();
+  await vi.waitFor(() => expect(more.hidden).toBe(false));
+  expect(new URL(fetch.mock.calls[1][0], location.href).searchParams.get('cursor')).toBe('resume');
+  expect(group.open).toBe(false);
+  expect(group.querySelectorAll('a')).toHaveLength(2);
+  expect(group.querySelector('summary')?.textContent).toBe('docs/猫.md (2)');
+  container.querySelector<HTMLButtonElement>('#content-case')!.click();
+  expect(more.hidden).toBe(true);
+});
+
+it.each([records(progress), records(matches, { type: 'error' })])('distinguishes an interrupted stream from completed results', async (body) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)));
+  const { container } = await mount();
+  input(container, 'query', '猫');
+  container.querySelector('form')!.requestSubmit();
+  await vi.waitFor(() => expect(container.querySelector('[role=status]')?.textContent).toContain('incomplete'));
+  expect(container.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
 });

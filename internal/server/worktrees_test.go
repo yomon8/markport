@@ -77,7 +77,7 @@ func TestNestedWorktrees(t *testing.T) {
 	if len(page.Entries) != 4 || strings.Contains(tree.Body.String(), `"name":".worktrees"`) {
 		t.Fatalf("tree %s", tree.Body)
 	}
-	for _, endpoint := range []string{"/api/search-index", "/api/content-search?q=private-needle&ignored=1", "/api/git/changes"} {
+	for _, endpoint := range []string{"/api/search-index", "/api/content-search?q=private-needle&ignored=1", "/api/content-search?q=private-needle&ignored=1&stream=1", "/api/git/changes"} {
 		r := request(app, host, endpoint)
 		if r.Code != 200 || strings.Contains(r.Body.String(), ".worktrees/") || strings.Contains(r.Body.String(), "private-needle") {
 			t.Errorf("%s: %d %s", endpoint, r.Code, r.Body)
