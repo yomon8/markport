@@ -69,7 +69,7 @@ func historyRepo(ctx context.Context, store *files.Store, id string) (repository
 
 // historyRecords uses NUL separators for metadata and paths. The leading NUL
 // in each pretty-print record makes the boundary unambiguous to the parser.
-func historyRecords(output []byte, prefix string) ([]Commit, error) {
+func historyRecords(output []byte, repo repository) ([]Commit, error) {
 	result := []Commit{}
 	for _, record := range bytes.Split(output, []byte{0, 0}) {
 		record = bytes.TrimPrefix(record, []byte{0})
@@ -88,8 +88,7 @@ func historyRecords(output []byte, prefix string) ([]Commit, error) {
 			paths[0] = bytes.TrimPrefix(paths[0], []byte{'\n'})
 		}
 		for _, path := range paths {
-			name := strings.TrimPrefix(string(path), prefix)
-			if strings.HasPrefix(string(path), prefix) && validHistoryPath(name) {
+			if _, ok := scopedFile(repo, string(path)); ok {
 				result = append(result, commit)
 				break
 			}
@@ -98,8 +97,8 @@ func historyRecords(output []byte, prefix string) ([]Commit, error) {
 	return result, nil
 }
 
-func validHistoryPath(name string) bool {
-	_, err := files.Parts(name)
+func (repo repository) validHistoryPath(name string) bool {
+	_, err := repo.store.Parts(name)
 	return err == nil
 }
 
@@ -139,7 +138,7 @@ func History(ctx context.Context, store *files.Store, head string, offset int) (
 				output = bytes.Join(parts[:historyPageSize], []byte{0, 0})
 			}
 		}
-		commits, err := historyRecords(output, repo.prefix)
+		commits, err := historyRecords(output, repo)
 		if err != nil {
 			return page, err
 		}
@@ -188,7 +187,7 @@ func commitFiles(ctx context.Context, repo repository, id string) ([]Change, err
 			continue
 		}
 		change.Path = strings.TrimPrefix(change.Path, repo.prefix)
-		if validHistoryPath(change.Path) {
+		if repo.validHistoryPath(change.Path) {
 			result = append(result, change)
 		}
 	}
@@ -219,7 +218,7 @@ func CommitInfo(ctx context.Context, store *files.Store, id string) (CommitDetai
 }
 
 func CommitFile(ctx context.Context, store *files.Store, id, name string) (Diff, error) {
-	if !validHistoryPath(name) {
+	if _, err := store.Parts(name); err != nil {
 		return Diff{}, fs.ErrInvalid
 	}
 	repo, err := historyRepo(ctx, store, id)

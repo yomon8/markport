@@ -328,3 +328,36 @@ func TestWatchSubscriptionsAndCancellation(t *testing.T) {
 		t.Fatal(watcher.Mode())
 	}
 }
+
+func TestWatchExcludesWorktreeAndRestoresReusedDirectory(t *testing.T) {
+	store := watchStore(t)
+	const checkout = "container/checkout"
+	dir := filepath.Join(store.Path, checkout)
+	if err := os.MkdirAll(filepath.Join(dir, "subfolder"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, ".git")
+	if err := os.WriteFile(marker, []byte("gitdir: ignored"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store.SetWorktrees([]string{checkout})
+	watcher := startTestWatch(t, store, WatchOptions{MaxDirs: 2})
+	changes, unsubscribe := watcher.Subscribe()
+	defer unsubscribe()
+	if err := os.WriteFile(filepath.Join(dir, "private.md"), []byte("hidden"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	quietWatch(t, changes)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "subfolder")); err != nil {
+		t.Fatal(err)
+	}
+	// Reusing the directory would exceed this deliberately small watch budget.
+	store.SetWorktrees(nil)
+	watcher.RefreshWorktrees()
+	if batch := nextBatch(t, changes); !batch.Overflow || watcher.Mode() != "poll" {
+		t.Fatalf("replacement watch did not enforce directory limit: %+v", batch)
+	}
+}

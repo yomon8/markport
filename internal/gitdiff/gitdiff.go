@@ -64,6 +64,7 @@ type Diff struct {
 }
 
 type repository struct {
+	store  *files.Store
 	root   string
 	prefix string
 	unborn bool
@@ -165,7 +166,7 @@ func discover(ctx context.Context, store *files.Store) (repository, string, erro
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, ErrTooLarge) {
 		return repository{}, "", err
 	}
-	return repository{root: root, prefix: prefix, unborn: err != nil, head: strings.TrimSpace(string(head))}, "", nil
+	return repository{store: store, root: root, prefix: prefix, unborn: err != nil, head: strings.TrimSpace(string(head))}, "", nil
 }
 
 func (repo repository) path(name string) string { return repo.prefix + name }
@@ -209,7 +210,7 @@ func (repo repository) scope() string {
 }
 
 func visible(store *files.Store, name string, deleted bool) bool {
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return false
 	}
 	f, err := store.Open(name)
@@ -566,7 +567,7 @@ func File(ctx context.Context, store *files.Store, name string) (Diff, error) {
 }
 
 func FileAt(ctx context.Context, store *files.Store, base, name string) (Diff, error) {
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return Diff{}, err
 	}
 	repo, reason, err := discover(ctx, store)

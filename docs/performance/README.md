@@ -21,8 +21,7 @@ go test ./internal/gitdiff ./internal/render ./internal/files \
 - `BenchmarkMarkdown`: 1,045,000 bytes, including 200 Go fenced code blocks.
 - `BenchmarkCode`: 3,000 Go functions, with line numbers.
 - `BenchmarkSearchContent`: 2,000 files / 21.6 MB, with 20 matching files.
-  Production scans stop at 2,000 files, so a 5,000-file fixture would measure an
-  intentionally truncated scan. Limits remain unchanged.
+  This measures the bounded JSON search. The browser now uses streaming search.
 
 Raw benchmark results: [before](bench-before.txt), [after](bench-after.txt).
 
@@ -98,3 +97,33 @@ Validation and compatibility:
   its raw results are ready to copy into phase PR descriptions. If publishing the
   SSE removal separately, use a breaking-change Conventional Commit and document
   `/api/events` removal in its `BREAKING CHANGE:` footer.
+
+## Large repository content search
+
+On Linux, build a standalone development binary and run the disposable Git
+fixture. The default run needs 300,000 inodes and about 1.3 GiB of temporary
+space. Allow about 3.6 GiB for the 12 KiB run and 7 GiB for the 24 KiB run.
+
+```sh
+make build VERSION=dev
+python3 scripts/measure-content-search.py
+python3 scripts/measure-content-search.py --tracked
+python3 scripts/measure-content-search.py --tracked --file-size 12288
+python3 scripts/measure-content-search.py --tracked --file-size 24576
+```
+
+The script checks for matches in the first and last files, an exact file count
+and a final `done` event. It reports time to first match, total time, progress
+events and peak server RSS. With `--tracked`, it stages all files and adds
+both matching paths to `.git/info/exclude` to verify that tracked files still
+appear. Fixture creation and server startup are outside the timed interval.
+Files are newly written and may be cached by the OS.
+
+Local Linux amd64 runs with Go 1.27.3 found both matches across 300,000
+tracked files. These are individual runs with other tests running concurrently.
+Peak RSS covers the server process only, excluding Git subprocesses.
+
+| Ordinary file size | First match | Full scan | Peak RSS | Progress events |
+| --- | ---: | ---: | ---: | ---: |
+| 12 KiB | 0.053 s | 24.08 s | 25.0 MiB | 120 |
+| 24 KiB | 0.097 s | 44.13 s | 23.1 MiB | 220 |

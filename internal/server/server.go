@@ -61,12 +61,14 @@ type Server struct {
 	Restart             *RestartControl
 	instance            string
 	static              http.Handler
+	worktreeMu          sync.Mutex
 	searchMu            sync.Mutex
 	searchTag           string
 	searchPaths         []string
 	searchIgnored       []string
 	searchExpires       time.Time
 	searchFlight        chan struct{}
+	searchWorktrees     string
 	searchErr           error
 	searchDirectoryTags map[string]string
 	searchGeneration    uint64
@@ -142,8 +144,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/tree":
 		s.tree(w, r)
 	case "/api/search-index":
+		s.refreshWorktrees(r.Context())
 		s.searchIndex(w, r)
 	case "/api/content-search":
+		s.refreshWorktrees(r.Context())
 		s.contentSearch(w, r)
 	case "/api/events":
 		s.events(w, r)
@@ -156,10 +160,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/pdf":
 		s.pdf(w, r)
 	case "/api/git/changes":
+		s.refreshWorktrees(r.Context())
 		s.gitChanges(w, r)
 	case "/api/git/diff":
 		s.gitDiff(w, r)
 	case "/api/git/history":
+		s.refreshWorktrees(r.Context())
 		s.gitHistory(w, r)
 	case "/api/git/file-history":
 		s.gitFileHistory(w, r)
@@ -170,6 +176,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/git/blame":
 		s.gitBlame(w, r)
 	case "/api/git/commit":
+		s.refreshWorktrees(r.Context())
 		s.gitCommit(w, r)
 	case "/api/git/commit-diff":
 		s.gitCommitDiff(w, r)
@@ -285,12 +292,12 @@ func apiError(w http.ResponseWriter, err error) {
 	}
 	jsonReply(w, status, map[string]string{"error": code, "message": err.Error()})
 }
-func queryPath(r *http.Request) (string, error) {
+func (s *Server) queryPath(r *http.Request) (string, error) {
 	values, ok := r.URL.Query()["path"]
 	if !ok || len(values) != 1 {
 		return "", files.ErrPath
 	}
-	if _, err := files.Parts(values[0]); err != nil {
+	if err := s.validateFilePath(r.Context(), values[0]); err != nil {
 		return "", err
 	}
 	return values[0], nil
@@ -352,7 +359,7 @@ func (s *Server) gitChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitDiff(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -387,7 +394,7 @@ func (s *Server) gitHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitFileHistory(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -409,7 +416,7 @@ func (s *Server) gitFileHistory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitFileDiff(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -423,7 +430,7 @@ func (s *Server) gitFileDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitFileAt(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -453,7 +460,7 @@ func (s *Server) gitFileAt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitBlame(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -483,7 +490,7 @@ func (s *Server) gitCommit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) gitCommitDiff(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -519,12 +526,13 @@ func (s *Server) searchIndex(w http.ResponseWriter, r *http.Request) {
 func (s *Server) cachedSearchPaths(ctx context.Context, force bool) ([]string, []string, string, error) {
 	for {
 		s.searchMu.Lock()
-		if !force && s.searchPaths != nil && time.Now().Before(s.searchExpires) {
+		if !force && s.searchPaths != nil && time.Now().Before(s.searchExpires) && s.searchWorktrees == s.Files.WorktreeKey() {
 			paths, ignored, tag := s.searchPaths, s.searchIgnored, s.searchTag
 			s.searchMu.Unlock()
 			return paths, ignored, tag, nil
 		}
 		if flight := s.searchFlight; flight != nil {
+			worktrees := s.searchWorktrees
 			s.searchMu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -534,11 +542,15 @@ func (s *Server) cachedSearchPaths(ctx context.Context, force bool) ([]string, [
 			s.searchMu.Lock()
 			paths, ignored, tag, err := s.searchPaths, s.searchIgnored, s.searchTag, s.searchErr
 			s.searchMu.Unlock()
+			if worktrees != s.Files.WorktreeKey() {
+				continue
+			}
 			return paths, ignored, tag, err
 		}
 		flight := make(chan struct{})
 		s.searchFlight = flight
 		generation := s.searchGeneration
+		s.searchWorktrees = s.Files.WorktreeKey()
 		s.searchMu.Unlock()
 		walkCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		paths, err := s.Files.FilePaths(walkCtx)
@@ -554,6 +566,13 @@ func (s *Server) cachedSearchPaths(ctx context.Context, force bool) ([]string, [
 			tag = searchPathsTag(paths, ignored)
 		}
 		s.searchMu.Lock()
+		if s.searchWorktrees != s.Files.WorktreeKey() {
+			// Wake waiters and repeat a walk that crossed a worktree change.
+			s.searchFlight = nil
+			close(flight)
+			s.searchMu.Unlock()
+			continue
+		}
 		if err == nil {
 			s.searchTag = tag
 			s.searchPaths = paths
@@ -603,12 +622,28 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 		apiError(w, files.ErrPath)
 		return
 	}
+	// The browser revalidates the root before its expanded folders. Avoid a
+	// Git process per expanded folder on every background refresh.
+	if dir == "" || r.Header.Get("If-None-Match") == "" || s.Files.HasGitFileAncestor(dir+"/") {
+		s.refreshWorktrees(r.Context())
+	}
 	info, err := s.Files.DirectoryVersion(dir)
 	if err != nil {
 		apiError(w, err)
 		return
 	}
 	version := fileVersion(info, false)
+	// A file created inside a hidden container can make it visible without
+	// changing this directory's mtime. Compare the filtered listing instead.
+	var page files.Page
+	if s.Files.HasWorktreeBelow(dir) {
+		page, err = s.Files.List(r.Context(), dir, offset, focus)
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		version = `W/"tree-` + page.Revision + `"`
+	}
 	s.searchMu.Lock()
 	if s.searchDirectoryTags == nil {
 		s.searchDirectoryTags = make(map[string]string)
@@ -624,15 +659,17 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	page, err := s.Files.List(r.Context(), dir, offset, focus)
-	if err != nil {
-		apiError(w, err)
-		return
+	if page.Revision == "" {
+		page, err = s.Files.List(r.Context(), dir, offset, focus)
+		if err != nil {
+			apiError(w, err)
+			return
+		}
 	}
 	jsonReply(w, 200, page)
 }
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -772,7 +809,7 @@ func fileVersion(info fs.FileInfo, source bool) string {
 	return fmt.Sprintf("W/\"%d-%d-%t\"", info.ModTime().UnixNano(), info.Size(), source)
 }
 func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -786,7 +823,7 @@ func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) download(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -845,7 +882,7 @@ func pdfError(w http.ResponseWriter, err error) {
 }
 
 func (s *Server) pdf(w http.ResponseWriter, r *http.Request) {
-	name, err := queryPath(r)
+	name, err := s.queryPath(r)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -900,7 +937,7 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if _, err := files.Parts(name); err != nil {
+	if err := s.validateFilePath(r.Context(), name); err != nil {
 		apiError(w, err)
 		return
 	}

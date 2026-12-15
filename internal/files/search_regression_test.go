@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -60,5 +61,69 @@ func TestSearchContentEntryLimit(t *testing.T) {
 	result, err := store.SearchContent(context.Background(), "", "absent")
 	if err != nil || result.Limit != "entries" || result.FilesScanned != 0 || len(result.Matches) != 0 {
 		t.Fatalf("entry limit: %+v %v", result, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "zz-target.txt"), []byte("needle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	searchAll(t, store)
+}
+
+func searchAll(t *testing.T, store *Store) ContentSearch {
+	t.Helper()
+	var last ContentSearch
+	check := func(_ context.Context, names []string) ([]string, error) {
+		if len(names) > 2048 {
+			t.Fatalf("oversized ignore batch: %d", len(names))
+		}
+		return nil, nil
+	}
+	next, err := store.SearchPage(t.Context(), SearchOptions{Query: "needle"}, false, SearchCursor{}, check, func(result ContentSearch) error {
+		last = result
+		return nil
+	})
+	if err != nil || next.Path != "" || len(last.Matches) != 1 || last.Matches[0].Path != "zz-target.txt" {
+		t.Fatalf("streaming search: %+v, %+v, %v", last, next, err)
+	}
+	return last
+}
+
+func TestSearchPageScopeCancellationAndOrder(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"docs/z", "docs/a/b", "docs/a.b", "docs/.git/skip", "docs/node_modules/skip", "docs/.venv/skip", "docs2/outside"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("needle"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(dir, "docs2"), filepath.Join(dir, "docs", "link")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var reports int
+	check := func(_ context.Context, names []string) ([]string, error) {
+		if !reflect.DeepEqual(names, []string{"docs/a.b", "docs/a/b", "docs/z"}) {
+			t.Fatalf("paths: %v", names)
+		}
+		return nil, nil
+	}
+	_, err = store.SearchPage(ctx, SearchOptions{Query: "needle", Folder: "docs"}, false, SearchCursor{}, check, func(result ContentSearch) error {
+		reports++
+		if result.FilesScanned == 1 {
+			cancel()
+		}
+		return nil
+	})
+	if err != context.Canceled || reports != 2 {
+		t.Fatalf("cancellation: %v, reports %d", err, reports)
 	}
 }

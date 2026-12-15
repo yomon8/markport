@@ -120,6 +120,12 @@ func TestSearchContentLimits(t *testing.T) {
 	if err != nil || result.Limit != "files" || result.FilesScanned != MaxSearchFiles {
 		t.Fatalf("file limit: %+v %v", result, err)
 	}
+	if err := os.WriteFile(filepath.Join(root, "zz-target.txt"), []byte("needle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if full := searchAll(t, store); full.FilesScanned <= MaxSearchFiles {
+		t.Fatalf("unexpected counts: %+v", full)
+	}
 }
 
 func TestSearchContentReadLimitAndLargeFile(t *testing.T) {
@@ -145,6 +151,12 @@ func TestSearchContentReadLimitAndLargeFile(t *testing.T) {
 	result, err := store.SearchContent(context.Background(), "", "absent")
 	if err != nil || result.Limit != "bytes" || result.BytesRead > MaxSearchBytes || result.FilesScanned > 9 {
 		t.Fatalf("read limit: %+v %v", result, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "zz-target.txt"), []byte("needle"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if full := searchAll(t, store); full.BytesRead <= MaxSearchBytes {
+		t.Fatalf("unexpected counts: %+v", full)
 	}
 }
 

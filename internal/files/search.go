@@ -101,10 +101,8 @@ func isTextProbe(probe []byte, eof bool) bool {
 	return utf8.Valid(check)
 }
 
-func readTextForSearch(ctx context.Context, file io.Reader, size, maxRemaining int64) ([]byte, bool, error) {
-	const probeSize = 8192
-	var probeBuf [probeSize]byte
-	n, err := io.ReadFull(contextReader{ctx, file}, probeBuf[:])
+func readTextForSearch(ctx context.Context, file io.Reader, size, maxRemaining int64, probeBuf []byte) ([]byte, bool, error) {
+	n, err := io.ReadFull(contextReader{ctx, file}, probeBuf)
 	eof := errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 	if err != nil && !eof {
 		return nil, false, err
@@ -161,39 +159,38 @@ func (s *Store) SearchContent(ctx context.Context, dir, query string) (ContentSe
 	return s.Search(ctx, SearchOptions{Folder: dir, Query: query})
 }
 
-// Search scans the requested directory. Every open stays inside Store's root,
-// including when entries change during a scan.
-func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, error) {
+// Compile the query once and keep the same file checks, matching and context
+// for bounded JSON searches and resumable searches.
+func (s *Store) newSearchScanner(ctx context.Context, opts SearchOptions, result *ContentSearch, stream bool) (func(rel string, afterLine int) error, error) {
 	dir, query := opts.Folder, opts.Query
-	result := ContentSearch{Matches: []ContentMatch{}}
 	query = strings.TrimSpace(query)
 	if query == "" || utf8.RuneCountInString(query) > 200 {
-		return result, ErrPath
+		return nil, ErrPath
 	}
 	opts.Query = query
 	matchLine, err := newMatcher(opts)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	include, err := normalizePatterns(opts.Include)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	exclude, err := normalizePatterns(opts.Exclude)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return result, err
+		return nil, err
 	}
 	if dir != "" {
 		if _, err := Parts(dir); err != nil {
-			return result, err
+			return nil, err
 		}
 	}
 	root, err := s.OpenDir(dir)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	_ = root.Close()
 	needle := strings.ToLower(query)
@@ -201,21 +198,16 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 		needle = query
 	}
 	needleBytes := []byte(needle)
-	scan := func(rel string) error {
+	// Reuse the small-file buffer across the entire scan. Matches own their snippets.
+	probe := make([]byte, 8192)
+	return func(rel string, afterLine int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := Parts(rel); err != nil {
+		if _, err := s.Parts(rel); err != nil {
 			return nil
 		}
 		if dir != "" && !strings.HasPrefix(rel, dir+"/") {
-			return nil
-		}
-		info, err := s.root.Lstat(rel)
-		if err != nil || info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return nil
-		}
-		if !info.Mode().IsRegular() {
 			return nil
 		}
 		if !searchPathIncluded(rel, include, exclude) {
@@ -225,11 +217,17 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 		case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".pdf":
 			return nil // These files open as images or PDFs, without a source-line view.
 		}
-		if result.FilesScanned >= MaxSearchFiles {
+		info, err := s.root.Lstat(rel)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+		if !stream && result.FilesScanned >= MaxSearchFiles {
 			result.Limit = "files"
 			return nil
 		}
-		result.FilesScanned++
+		if afterLine == 0 {
+			result.FilesScanned++
+		}
 		if info.Size() > MaxTextSize {
 			return nil
 		}
@@ -242,20 +240,25 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 			_ = file.Close()
 			return nil
 		}
-		remaining := int64(MaxSearchBytes) - result.BytesRead
-		data, binary, err := readTextForSearch(ctx, file, current.Size(), min(remaining, int64(MaxTextSize)))
+		remaining := int64(MaxTextSize)
+		if !stream {
+			remaining = min(remaining, MaxSearchBytes-result.BytesRead)
+		}
+		data, binary, err := readTextForSearch(ctx, file, current.Size(), remaining, probe)
 		_ = file.Close()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
-		if errors.Is(err, ErrTooLarge) {
+		if !stream && errors.Is(err, ErrTooLarge) {
 			result.Limit = "bytes"
 			return nil
 		}
 		if err != nil || binary {
 			return nil
 		}
-		result.BytesRead += int64(len(data))
+		if afterLine == 0 {
+			result.BytesRead += int64(len(data))
+		}
 		// Fold the file only as a filter: Unicode folding may change byte
 		// offsets, so line numbers and snippets always use the original data.
 		if !opts.Regex {
@@ -275,6 +278,11 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 			end := len(data)
 			if newline := bytes.IndexByte(data[start:], '\n'); newline >= 0 {
 				end = start + newline
+			}
+			if number <= afterLine {
+				previousStart, previousEnd = start, end
+				start = end + 1
+				continue
 			}
 			line := string(data[start:end])
 			if index, matchEnd, ok := matchLine.find(line); ok {
@@ -305,6 +313,17 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 			start = end + 1
 		}
 		return nil
+	}, nil
+}
+
+// Search scans the requested directory. Every open stays inside Store's root,
+// including when entries change during a scan.
+func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, error) {
+	dir := opts.Folder
+	result := ContentSearch{Matches: []ContentMatch{}}
+	scan, err := s.newSearchScanner(ctx, opts, &result, false)
+	if err != nil {
+		return result, err
 	}
 	entriesSeen := 0
 	var visit func(string) error
@@ -357,7 +376,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 				}
 				continue
 			}
-			if err := scan(rel); err != nil {
+			if err := scan(rel, 0); err != nil {
 				return err
 			}
 			if result.Limit != "" {
@@ -385,7 +404,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 					return result, nil
 				}
 				entriesSeen++
-				if err := scan(rel); err != nil {
+				if err := scan(rel, 0); err != nil {
 					return result, err
 				}
 				if result.Limit != "" {

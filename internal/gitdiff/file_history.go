@@ -60,7 +60,7 @@ func scopedFile(repo repository, name string) (string, bool) {
 		return "", false
 	}
 	name = strings.TrimPrefix(name, repo.prefix)
-	return name, validHistoryPath(name)
+	return name, repo.validHistoryPath(name)
 }
 
 // indexPath only follows renames Git has already recorded in the index. It
@@ -96,7 +96,7 @@ func indexPath(ctx context.Context, repo repository, name string) (string, error
 
 func FileHistory(ctx context.Context, store *files.Store, name, head string, offset int) (FileHistoryPage, error) {
 	page := FileHistoryPage{Commits: []FileCommit{}}
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return page, err
 	}
 	if offset < 0 || offset > 100000 {
@@ -234,7 +234,7 @@ func textContent(content []byte) bool {
 
 func FileAtCommit(ctx context.Context, store *files.Store, id, name string) (FileRevision, error) {
 	result := FileRevision{Path: name, Kind: "missing"}
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return result, err
 	}
 	repo, err := historyRepo(ctx, store, id)
@@ -262,7 +262,7 @@ func FileAtCommit(ctx context.Context, store *files.Store, id, name string) (Fil
 }
 
 func FileCommitDiff(ctx context.Context, store *files.Store, id, name string) (Diff, error) {
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return Diff{}, err
 	}
 	repo, err := historyRepo(ctx, store, id)
@@ -370,7 +370,7 @@ var fileBlameCache = struct {
 
 func Blame(ctx context.Context, store *files.Store, name string) (BlameResult, error) {
 	result := BlameResult{Path: name, Lines: []BlameLine{}}
-	if _, err := files.Parts(name); err != nil {
+	if _, err := store.Parts(name); err != nil {
 		return result, err
 	}
 	repo, reason, err := discover(ctx, store)
@@ -407,7 +407,7 @@ func Blame(ctx context.Context, store *files.Store, name string) (BlameResult, e
 		}
 		return result, nil
 	}
-	cacheKey := sha256.Sum256([]byte(repo.root + "\x00" + repo.prefix + "\x00" + repo.head + "\x00" + path + "\x00" + name + "\x00" + content))
+	cacheKey := sha256.Sum256([]byte(repo.root + "\x00" + repo.prefix + "\x00" + repo.head + "\x00" + store.WorktreeKey() + "\x00" + path + "\x00" + name + "\x00" + content))
 	fileBlameCache.Lock()
 	cached, found := fileBlameCache.values[cacheKey]
 	fileBlameCache.Unlock()
