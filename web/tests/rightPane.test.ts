@@ -22,7 +22,7 @@ function setup() {
   const setSplit = vi.fn(); const decorateContent = vi.fn();
   const controller = createRightPane({
     main: document.querySelector('main')!, layout: document.querySelector<HTMLElement>('.layout')!,
-    rightPane, rightContent, sidebar: document.querySelector<HTMLElement>('#sidebar')!,
+    rightPane, rightContent, closeDrawer: vi.fn(() => false),
     contentWidth: { createButton: () => document.createElement('button') },
     activePane: { setSplit, select: vi.fn() }, splitResize: { setActive: vi.fn() },
     selected, selectedMode: () => 'file', getSourceMode: () => false, setSourceMode: vi.fn(),

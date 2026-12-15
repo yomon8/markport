@@ -1,3 +1,4 @@
+import { clickFileAction } from './uiHelpers';
 import { test, expect } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -42,7 +43,7 @@ test.afterAll(async () => {
 
 test('file history follows renames and opens historical Diff and Source with browser navigation', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 }); await page.goto(`http://127.0.0.1:${port}/?path=new.md`);
-  await page.locator('#file-title').getByRole('button', { name: 'History', exact: true }).click();
+  await clickFileAction(page, '#file-title', 'History');
   await expect(page.locator('#files-tab')).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.file-history-list li')).toHaveCount(3);
   await expect(page.locator('.file-history-list')).toContainText('old name 日本語.md');
@@ -70,18 +71,18 @@ test('Blame annotates staged and working edits and preserves independent split s
   await page.locator('#right-content').getByRole('link', { name: 'initial files', exact: true }).click();
   await page.locator('#right-content .revision-views').getByRole('link', { name: 'Source', exact: true }).click();
   await expect(page.locator('#right-content .historical-source')).toContainText('# Original');
-  await page.locator('#right-swap').click();
+  await clickFileAction(page, '#right-title', 'Swap panes');
   await expect(page.locator('#content .historical-source')).toContainText('# Original'); await expect(page.locator('#right-content .blame-table')).toBeVisible();
   expect(new URL(page.url()).searchParams.get('revision-path')).toBe('old name 日本語.md');
   await page.screenshot({ path: testInfo.outputPath('split-history-blame.png') });
-  await page.locator('#right-only').click();
+  await clickFileAction(page, '#right-title', 'Show this file only');
   await expect(page.locator('#content .blame-table')).toBeVisible(); await expect(page.locator('#right-pane')).toBeHidden();
   expect(new URL(page.url()).searchParams.get('view')).toBe('blame');
   await page.locator('#content .blame-meta a').first().click(); await expect(page.locator('.historical-source')).toContainText('// staged base');
   await page.goto(`http://127.0.0.1:${port}/?path=new.md&right=a.go&right-view=diff`);
   await expect(page.locator('#right-content .diff-frame')).toContainText('// staged edit');
   await expect(page.locator('#content h1')).toHaveText('Updated');
-  await page.locator('#right-swap').click();
+  await clickFileAction(page, '#right-title', 'Swap panes');
   await expect(page.locator('#content .diff-frame')).toContainText('// staged edit');
   await expect(page.locator('#right-content h1')).toHaveText('Updated');
 });
@@ -119,7 +120,7 @@ test('restores both pane scroll positions through swaps, single-file display and
   await page.goto(`http://127.0.0.1:${port}/?path=a.go&view=blame&right=b.go&right-view=blame`);
   await expect(page.locator('#content .blame-table')).toBeVisible(); await expect(page.locator('#right-content .blame-table')).toBeVisible();
   await page.locator('#main').evaluate((element) => { element.scrollTop = 400; }); await page.locator('#right-pane').evaluate((element) => { element.scrollTop = 300; });
-  await page.locator('#right-swap').click();
+  await clickFileAction(page, '#right-title', 'Swap panes');
   await expect(page.locator('#file-title .breadcrumbs strong')).toHaveText('b.go');
   await expect.poll(() => page.locator('#main').evaluate((element) => element.scrollTop)).toBe(300);
   await expect.poll(() => page.locator('#right-pane').evaluate((element) => element.scrollTop)).toBe(400);
@@ -127,7 +128,7 @@ test('restores both pane scroll positions through swaps, single-file display and
   await expect(page.locator('#file-title .breadcrumbs strong')).toHaveText('a.go');
   await expect.poll(() => page.locator('#main').evaluate((element) => element.scrollTop)).toBe(400);
   await expect.poll(() => page.locator('#right-pane').evaluate((element) => element.scrollTop)).toBe(300);
-  await page.locator('#right-only').click(); await expect(page.locator('#right-pane')).toBeHidden();
+  await clickFileAction(page, '#right-title', 'Show this file only'); await expect(page.locator('#right-pane')).toBeHidden();
   await expect.poll(() => page.locator('#main').evaluate((element) => element.scrollTop)).toBe(300);
   await page.goBack(); await expect(page.locator('#right-pane')).toBeVisible();
   await expect.poll(() => page.locator('#main').evaluate((element) => element.scrollTop)).toBe(400);
@@ -197,4 +198,80 @@ test('Blame compacts by pane width and exposes accessible details in either pane
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.screenshot({ path: testInfo.outputPath('mobile-compact-blame.png') });
+});
+
+test('retains the Changes list and review state when switching between Diff, Current and Base', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await writeFile(join(directory, 'review-only.md'), '# Added for review\n');
+  const currentID = git('rev-parse', 'HEAD');
+  await writeFile(join(directory, 'new.md'), '# Current review\n\n<script>unsafe preview</script>\n');
+  await page.goto(`http://127.0.0.1:${port}/?view=changes&base=${currentID}`);
+  const changes = page.locator('#changes-tree');
+  await changes.locator('a[href*="new.md"]').click();
+  const title = page.locator('#file-title');
+  await expect(page.locator('#content .diff-frame')).toContainText('# Current review');
+  await title.getByRole('button', { name: 'Current', exact: true }).click();
+  await expect(page.locator('#content h1')).toHaveText('Current review');
+  await expect(changes.locator('a[aria-current]')).toHaveAttribute('href', /new[.]md/);
+  await title.getByRole('button', { name: 'Base', exact: true }).click();
+  await expect(page.locator('#content h1')).toHaveText('Updated');
+  await expect(page.locator('#content script')).toHaveCount(0);
+  await title.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(page.locator('#content pre').last()).toContainText('<script>historical source</script>');
+  await page.goBack();
+  await expect(page.locator('#content h1')).toHaveText('Updated');
+  await page.reload();
+  await expect(page.locator('#content h1')).toHaveText('Updated');
+  await expect(changes.locator('a[aria-current]')).toHaveAttribute('href', /new[.]md/);
+  await title.getByRole('button', { name: 'Diff', exact: true }).click();
+  await title.locator('.review-toggle').click();
+  await title.getByRole('button', { name: 'Current', exact: true }).click();
+  await expect(changes.locator('a[aria-current]').locator('..').locator('.review-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await changes.locator('a[href*="review-only.md"]').click();
+  await expect(title.getByRole('button', { name: 'Base', exact: true })).toBeDisabled();
+  await page.goto(`http://127.0.0.1:${port}/?path=old%20name%20%E6%97%A5%E6%9C%AC%E8%AA%9E.md&view=diff&base=${initial}`);
+  await expect(title.getByRole('button', { name: 'Current', exact: true })).toBeDisabled();
+  await title.getByRole('button', { name: 'Base', exact: true }).click();
+  await expect(page.locator('#content h1')).toHaveText('Original');
+});
+
+test('Base prevents a pane swap even when the other pane has not changed', async ({ page }) => {
+  await page.goto(`http://127.0.0.1:${port}/?path=a.go&view=diff&base=${initial}&right=b.go`);
+  await expect(page.locator('#content .diff-frame')).toContainText('// staged edit');
+  await expect(page.locator('#right-content')).toContainText('package other');
+  await expect(page.locator('#right-swap')).toBeEnabled();
+  await clickFileAction(page, '#file-title', 'Base');
+  await expect(page.locator('#content')).toContainText('// staged base');
+  await expect(page.locator('#right-swap')).toBeDisabled();
+  await clickFileAction(page, '#file-title', 'Current');
+  await expect(page.locator('#content')).toContainText('// staged edit');
+  await expect(page.locator('#right-swap')).toBeEnabled();
+});
+
+test('Base repaints after retrying a failed refresh of the same revision', async ({ page }) => {
+  await page.goto(`http://127.0.0.1:${port}/?path=a.go&view=review-base&base=${initial}`);
+  await expect(page.locator('#content')).toContainText('// staged base');
+  await page.route('**/api/git/file-at?*', (route) => route.abort());
+  await page.locator('#reload').click();
+  await expect(page.locator('#content .file-error')).toBeVisible();
+  await page.unroute('**/api/git/file-at?*');
+  await page.locator('#content .file-error button').click();
+  await expect(page.locator('#content')).toContainText('// staged base');
+});
+
+test('Base updates Current availability when the working file disappears and returns', async ({ page }) => {
+  const path = join(directory, 'b.go');
+  await page.goto(`http://127.0.0.1:${port}/?path=b.go&view=review-base`);
+  await expect(page.locator('#content')).toContainText('package other');
+  const current = page.locator('#file-title .review-views').getByRole('button', { name: 'Current' });
+  await expect(current).toBeEnabled();
+  try {
+    await rm(path);
+    await page.locator('#reload').click();
+    await expect(current).toBeDisabled();
+  } finally {
+    await writeFile(path, base.replace('package main', 'package other'));
+  }
+  await page.locator('#reload').click();
+  await expect(current).toBeEnabled();
 });

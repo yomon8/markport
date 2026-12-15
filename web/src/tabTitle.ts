@@ -17,7 +17,7 @@ export class TabTitle {
     this.readOverride(); this.apply();
   };
 
-  constructor(private readonly button: HTMLButtonElement, private readonly onContext?: (path: string, branch: string) => void) {
+  constructor(private readonly button: HTMLButtonElement, private readonly onContext?: (path: string, branch: string, rootId: string) => void) {
     this.dialog.id = 'tab-title-dialog'; this.dialog.setAttribute('aria-labelledby', 'tab-title-heading');
     const heading = document.createElement('h2'); heading.id = 'tab-title-heading'; heading.textContent = 'Tab title';
     const form = document.createElement('form');
@@ -61,7 +61,7 @@ export class TabTitle {
       const changed = config.rootId !== this.config?.rootId;
       const becameReady = !this.config;
       this.config = config;
-      this.onContext?.(config.rootPath ?? '', config.branch ?? '');
+      this.onContext?.(config.rootPath ?? '', config.branch ?? '', config.rootId);
       if (changed) this.readOverride();
       this.message.textContent = ''; this.apply();
       this.updateControls(!this.dialog.open || becameReady || changed);

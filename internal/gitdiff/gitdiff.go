@@ -53,6 +53,7 @@ type Listing struct {
 	Reason    string   `json:"reason,omitempty"`
 	RootID    string   `json:"rootId,omitempty"`
 	Base      string   `json:"base,omitempty"`
+	Commit    string   `json:"commit,omitempty"`
 	Changes   []Change `json:"changes"`
 }
 
@@ -557,7 +558,7 @@ func ListAt(ctx context.Context, store *files.Store, base string) (Listing, erro
 		identity += "\x00" + base
 	}
 	rootID := sha256.Sum256([]byte(identity))
-	return Listing{Available: true, RootID: hex.EncodeToString(rootID[:]), Base: base, Changes: changes}, err
+	return Listing{Available: true, RootID: hex.EncodeToString(rootID[:]), Base: base, Commit: repo.head, Changes: changes}, err
 }
 
 func File(ctx context.Context, store *files.Store, name string) (Diff, error) {

@@ -15,14 +15,14 @@ function setup(mode: 'changes' | 'history' = 'changes') {
   const getGit = vi.fn<(url: string) => Promise<unknown>>().mockResolvedValue({ available: false, commits: [], nextOffset: null });
   const controller = createChangesView({
     content, title, outline: document.querySelector('nav')!, main: document.querySelector('main')!,
-    changesTree, historyTree, changesTab, sidebar: document.querySelector('aside')!, sidebarToggle: changesTab,
+    changesTree, historyTree, changesTab,
     view: { revealDirectory: vi.fn() }, tabTitle: { setFallback: vi.fn() },
     contentWidth: { createButton: () => document.createElement('button') },
     preview: { hasInteractive: () => false, setInteractive: vi.fn() }, printView: { open: vi.fn() },
     selected: () => '', selectedMode: () => mode, selectedBase: () => '',
     getSourceMode: () => false, setSourceMode: vi.fn(), getRememberedBase: () => '', getRootName: () => 'project',
     getDisplayedHTML: () => displayedHTML, setDisplayedHTML: (html) => { displayedHTML = html; },
-    getDisplayedPath: () => '', getDisplayedMode: () => mode, showFiles: vi.fn(), selectFileView: vi.fn(),
+    getDisplayedPath: () => '', getDisplayedMode: () => mode, showFiles: vi.fn(), selectFileView: vi.fn(), selectReviewView: vi.fn(),
     navigate: vi.fn(), openRight: vi.fn(), openPDF: vi.fn(), downloadFile: vi.fn(), requestRefresh: vi.fn(),
     getGit: async <T>(url: string) => await getGit(url) as T,
   });

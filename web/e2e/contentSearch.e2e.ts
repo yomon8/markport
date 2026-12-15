@@ -39,20 +39,22 @@ test.afterAll(async () => {
 
 test('searches with regex options, opens the source line, and restores saved options', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/?path=docs%2Fguide.md`);
-  await page.locator('#content-search summary').click();
+  await page.locator('#search-mode-contents').click();
   await page.getByLabel('Text to find', { exact: true }).fill(String.raw`bug-\d+`);
   await page.getByRole('button', { name: 'Use regular expression', exact: true }).click();
+  await page.locator('.content-search-filters summary').click();
   await page.getByLabel('Files to include', { exact: true }).fill('*.md');
   await page.locator('#content-search').getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.locator('.content-search-status')).toContainText('1 ignored files skipped');
+  await expect(page.locator('.content-search-status')).toContainText('1 ignored file skipped');
   const result = page.locator('.content-search-results a');
   await expect(result).toHaveCount(1); await expect(result).toContainText('BUG-123');
   await result.click();
   await expect(page).toHaveURL(/source=1#L3$/);
   await expect(page.locator('#content .line.selected-code-line')).toContainText('BUG-123');
   await expect(page.locator('#content .line.selected-code-line')).toBeInViewport();
-  await page.reload(); await page.locator('#content-search summary').click();
+  await page.reload(); await page.locator('#search-mode-contents').click();
   await expect(page.getByRole('button', { name: 'Use regular expression', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.content-search-filters summary').click();
   await expect(page.getByLabel('Files to include', { exact: true })).toHaveValue('*.md');
   await page.getByLabel('Text to find', { exact: true }).fill('[');
   await page.locator('#content-search').getByRole('button', { name: 'Search', exact: true }).click();

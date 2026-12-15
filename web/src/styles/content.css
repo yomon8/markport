@@ -229,6 +229,49 @@ article:focus {
   display: none !important;
 }
 
+.title-more.has-focus-mode,
+#right-title .title-more.has-focus-mode {
+  display: inline-grid;
+  place-items: center;
+  min-width: 32px;
+  height: 32px;
+}
+
+.title-more.has-focus-mode + .title-menu:not([hidden]),
+.crumb-menu:not([hidden]) {
+  display: grid;
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 15;
+  min-width: 170px;
+  max-height: calc(100dvh - 120px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px #0004;
+}
+
+.crumb-menu:not([hidden]) {
+  left: 0;
+  right: auto;
+  max-width: 100%;
+}
+
+.crumb-menu button,
+.title-more.has-focus-mode + .title-menu button {
+  text-align: left;
+  border: 0;
+  background: transparent;
+}
+
+.crumb-menu button:hover,
+.title-more.has-focus-mode + .title-menu button:hover {
+  background: var(--hover);
+}
+
 /* Title bar container queries: keep the file name readable and collapse controls first. */
 .layout:not(.split) #file-title {
   container: title / inline-size;
@@ -956,4 +999,27 @@ article[data-kind="pdf"],
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--preview-bg);
+}
+
+.breadcrumbs .current-filename {
+  display: inline-flex;
+  vertical-align: middle;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.current-filename:focus-visible::after {
+  content: attr(data-full-path);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 14;
+  max-width: 100%;
+  padding: 4px 6px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

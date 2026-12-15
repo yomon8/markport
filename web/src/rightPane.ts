@@ -1,4 +1,6 @@
-import { FileGitView, fileView, fileViewURL, swapFilePanes, rightOnlyURL, type FileView } from './fileGit';
+import type { AppMode } from './navigation';
+import { fileLabel } from './fileLabel';
+import { FileGitView, fileView, fileViewURL, swapFilePanes, rightOnlyURL } from './fileGit';
 import { setIcon } from './icons';
 import { renderDiff, type DiffReply } from './diff';
 import { drawMermaid } from './mermaid';
@@ -12,12 +14,12 @@ import type { createSplitResize } from './splitResize';
 import type { createPreview } from './preview';
 
 type RightPaneOptions = {
-  main: HTMLElement; layout: HTMLElement; rightPane: HTMLElement; rightContent: HTMLElement; sidebar: HTMLElement;
+  main: HTMLElement; layout: HTMLElement; rightPane: HTMLElement; rightContent: HTMLElement; closeDrawer: () => boolean;
   contentWidth: Pick<ReturnType<typeof createContentWidth>, 'createButton'>;
   activePane: Pick<ReturnType<typeof createActivePane>, 'setSplit' | 'select'>;
   splitResize: Pick<ReturnType<typeof createSplitResize>, 'setActive'>;
   selected: () => string;
-  selectedMode: () => FileView | 'changes' | 'paste' | 'history';
+  selectedMode: () => AppMode;
   getSourceMode: () => boolean;
   setSourceMode: (value: boolean) => void;
   setSidebarPanel: (mode: 'file' | 'changes') => void;
@@ -31,12 +33,14 @@ type RightPaneOptions = {
   highlightCodeLines: (scroll: boolean, pane: HTMLElement, hash: string) => boolean;
   updateRightOutline: () => void;
   downloadFile: (path: string) => void;
+  onFileOpened?: (path: string) => void;
+  toggleReadingFocus?: () => void;
   openPDF: (path: string) => void;
   printFile: (path: string, opener: HTMLButtonElement) => void;
 };
 
 export function createRightPane(deps: RightPaneOptions) {
-  const { main, layout, rightPane, rightContent, sidebar, contentWidth, activePane, splitResize,
+  const { main, layout, rightPane, rightContent, closeDrawer, contentWidth, activePane, splitResize,
     selected, selectedMode, getGit, saveScroll, requestRefresh, syncSelectedFile,
     preview, decorateContent, highlightCodeLines, updateRightOutline, downloadFile, openPDF } = deps;
   const { createPreviewFrame, createPDFFrame, filePreviewKey, setInteractive } = preview;
@@ -79,6 +83,7 @@ export function createRightPane(deps: RightPaneOptions) {
   rightFileViews.setAttribute('role', 'group'); rightFileViews.setAttribute('aria-label', 'File or Diff or History or Blame');
   for (const [mode, label] of [['file', 'File'], ['diff', 'Diff'], ['file-history', 'History'], ['blame', 'Blame']] as const) {
     const button = document.createElement('button'); button.type = 'button'; button.textContent = label; button.dataset.fileView = mode;
+    button.classList.toggle('secondary-view', mode === 'file-history' || mode === 'blame');
     button.addEventListener('click', () => {
       const url = fileViewURL(new URL(location.href), 'right', mode);
       if (mode === 'diff' && deps.getRememberedBase()) url.searchParams.set('right-base', deps.getRememberedBase());
@@ -90,6 +95,13 @@ export function createRightPane(deps: RightPaneOptions) {
   setIcon(rightMore, 'more'); rightMore.setAttribute('aria-label', 'File actions'); rightMore.title = 'File actions'; rightMore.setAttribute('aria-haspopup', 'menu'); rightMore.setAttribute('aria-expanded', 'false');
   const rightMenu = document.createElement('div'); rightMenu.className = 'right-menu title-menu'; rightMenu.setAttribute('role', 'menu'); rightMenu.hidden = true;
   document.querySelector('#right-title .right-actions')!.append(rightMore, rightMenu);
+  const rightFocus = document.createElement('button');
+  rightFocus.type = 'button';
+  rightFocus.hidden = true;
+  rightFocus.className = 'menu-only';
+  rightFocus.textContent = 'Focus mode';
+  rightFocus.addEventListener('click', () => deps.toggleReadingFocus?.());
+  rightMore.before(rightFocus);
   const lifetime = new window.AbortController();
   function updateRightMenu(): void {
     if (!rightMenu.hidden) return;
@@ -104,7 +116,7 @@ export function createRightPane(deps: RightPaneOptions) {
   }
   const rightDropdown = bindDropdownMenu({ button: rightMore, menu: rightMenu, onBeforeOpen: updateRightMenu, signal: lifetime.signal });
   function closeRightMenu(): void { rightDropdown.close(true); }
-  function rightSelected(): string { return ['file', 'diff', 'file-history', 'blame'].includes(selectedMode()) ? new URL(location.href).searchParams.get('right') ?? '' : ''; }
+  function rightSelected(): string { return ['file', 'diff', 'file-history', 'blame', 'review-base'].includes(selectedMode()) ? new URL(location.href).searchParams.get('right') ?? '' : ''; }
   function openRight(path: string, line?: number, keepTreeFocus = false): void {
     const source = Boolean(line) && /\.(md|markdown|html|htm)$/i.test(path);
     if (path !== rightSelected() || line) {
@@ -117,7 +129,7 @@ export function createRightPane(deps: RightPaneOptions) {
     url.searchParams.set('right', path); url.searchParams.delete('right-view');
     for (const key of ['right-commit', 'right-revision-path', 'right-revision-view', 'right-base']) url.searchParams.delete(key);
     if (rightSourceMode) url.searchParams.set('right-source', '1'); else url.searchParams.delete('right-source');
-    saveScroll(); history.pushState({ ...history.state, rightScroll: 0 }, '', url); if (!keepTreeFocus) sidebar.classList.remove('open');
+    saveScroll(); history.pushState({ ...history.state, rightScroll: 0 }, '', url); if (!keepTreeFocus) closeDrawer();
     activePane.setSplit(true); activePane.select('right'); void syncSelectedFile(); void refreshRight();
   }
   function closeRight(): void {
@@ -128,7 +140,7 @@ export function createRightPane(deps: RightPaneOptions) {
     rightTag = '';
   }
   function swapPanes(): void {
-    if (!selected() || !rightSelected()) return;
+    if (!selected() || !rightSelected() || selectedMode() === 'review-base') return;
     const leftScroll = main.scrollTop; const rightScroll = rightPane.scrollTop;
     const original = new URL(location.href);
     if (deps.getSourceMode()) original.searchParams.set('source', '1'); else original.searchParams.delete('source');
@@ -155,14 +167,18 @@ export function createRightPane(deps: RightPaneOptions) {
     requestRefresh();
   }
   function showRightTitle(path: string, kind: FileReply['type'] | 'diff' | 'History' | 'Blame'): void {
+    rightFocus.hidden = kind !== 'markdown' || rightContent.dataset.kind !== 'markdown';
+    rightMore.classList.toggle('has-focus-mode', !rightFocus.hidden);
     rightWidth.hidden = kind !== 'markdown' || rightContent.dataset.kind !== 'markdown' || rightSourceMode;
     rightPath.replaceChildren(); rightPath.title = path;
     const parts = path.split('/');
     if (parts.length > 1) {
       const parent = document.createElement('span'); parent.className = 'breadcrumb-parent';
-      parent.textContent = `${parts.slice(0, -1).join('/')} / `; rightPath.append(parent);
+      const directories = parts.length > 3 ? [parts[0], '…', parts.at(-2)] : parts.slice(0, -1);
+      parent.textContent = `${directories.join(' / ')} / `;
+      parent.title = parts.slice(0, -1).join('/'); rightPath.append(parent);
     }
-    const name = document.createElement('strong'); name.textContent = parts.at(-1) ?? path; rightPath.append(name);
+    rightPath.append(fileLabel(path));
     rightKind.textContent = kind === 'History' || kind === 'Blame' ? kind : kind === 'diff' ? 'Git Diff' : kind === 'markdown' ? 'Markdown' : kind === 'html' ? 'HTML' : kind === 'image' ? 'Image' : (parts.at(-1)?.split('.').at(-1)?.toUpperCase() || 'Code');
     const mode = fileView(new URL(location.href), 'right');
     rightViews.hidden = mode !== 'file' || (kind !== 'markdown' && kind !== 'html');
@@ -173,6 +189,8 @@ export function createRightPane(deps: RightPaneOptions) {
   }
   async function refreshRight(): Promise<void> {
     const path = rightSelected(); const request = ++rightRequest;
+    // Swap depends on the left view, even when the right file returns 304.
+    document.querySelector<HTMLButtonElement>('#right-swap')!.disabled = selectedMode() === 'review-base';
     const mode = fileView(new URL(location.href), 'right');
     rightSourceMode = new URL(location.href).searchParams.get('right-source') === '1';
     if (path !== rightLinePath) { rightLineHash = ''; pendingRightLineJump = false; }
@@ -213,6 +231,7 @@ export function createRightPane(deps: RightPaneOptions) {
       const file = await response.json() as FileReply & ApiError;
       if (!response.ok) throw new RequestError(file.error ?? 'network', file.message ?? `HTTP ${response.status}`);
       if (request !== rightRequest || path !== rightSelected()) return;
+      if (rightShownPath !== path) deps.onFileOpened?.(path);
       const key = `${rightSourceMode}\n${filePreviewKey(file, path)}`;
       if (rightShownPath !== path || rightShownKey !== key) {
         const scroll = rightShownPath === path ? rightPane.scrollTop : 0;
@@ -247,6 +266,7 @@ export function createRightPane(deps: RightPaneOptions) {
       applyLine();
     } catch (error) {
       if (request !== rightRequest || path !== rightSelected()) return;
+      rightContent.dataset.kind = 'error';
       showRightTitle(path, 'code'); rightKind.hidden = true;
       rightDownload.hidden = !(error instanceof RequestError && ['binary', 'too_large', 'invalid_asset', 'invalid_pdf'].includes(error.code));
       rightOpenPDF.hidden = true;
@@ -263,7 +283,7 @@ export function createRightPane(deps: RightPaneOptions) {
   rightContents.addEventListener('click', () => rightOutline.classList.toggle('open'));
   document.querySelector('#right-copy')!.addEventListener('click', (event) => { const path = rightSelected(); if (path) copyWithFeedback(event.currentTarget as HTMLButtonElement, path, 'Copy path'); });
   rightDownload.addEventListener('click', () => { const path = rightSelected(); if (path) downloadFile(path); });
-  rightPrint.addEventListener('click', () => { const path = rightSelected(); if (path) deps.printFile(path, rightPrint); });
+  rightPrint.addEventListener('click', () => { const path = rightSelected(); if (path) deps.printFile(path, rightPrint.getClientRects().length ? rightPrint : rightMore); });
   rightOpenPDF.addEventListener('click', () => { const path = rightSelected(); if (path) openPDF(path); });
   document.querySelector('#right-swap')!.addEventListener('click', swapPanes);
   document.querySelector('#right-only')!.addEventListener('click', showRightOnly);

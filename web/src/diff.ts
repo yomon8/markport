@@ -1,6 +1,6 @@
 export type Staging = 'staged' | 'unstaged' | 'mixed' | 'untracked' | 'conflicted' | 'clean';
 export type Change = { path: string; status: 'added' | 'modified' | 'deleted'; revision: string; added?: number | null; deleted?: number | null; staging?: Staging; gitStatuses?: string[] };
-export type ChangesReply = { available: boolean; reason?: 'git_unavailable' | 'not_repository'; rootId?: string; base?: string; changes: Change[] };
+export type ChangesReply = { available: boolean; reason?: 'git_unavailable' | 'not_repository'; rootId?: string; base?: string; commit?: string; changes: Change[] };
 export type DiffReply = { path: string; kind: 'text' | 'binary'; patch: string };
 
 const statusLabels: Record<Change['status'], string> = { added: 'Added', modified: 'Modified', deleted: 'Deleted' };

@@ -1,3 +1,4 @@
+import { openAppSettings } from './uiHelpers';
 import { expect, test } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
@@ -87,6 +88,7 @@ test('switches another server and Current with an installed version through the 
   const action = 'Switch version…';
 
   await page.goto(current.url + '?path=README.md');
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   const info = page.getByRole('dialog', { name: 'Server info' });
   await expect(info.getByText(oldVersion, { exact: true })).toBeVisible();
@@ -127,6 +129,7 @@ test('switches another server and Current with an installed version through the 
   await reload.click();
   await expect(page).toHaveURL(current.url + '?path=README.md');
   await expect(page.locator('#content h1')).toHaveText('Restart fixture');
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
   await expect(info.getByText('No newer installed versions found.')).toBeVisible();
@@ -144,6 +147,7 @@ test('the normal LAN URL requires the terminal code once in the browser tab', as
   await replaceInstalled(path, join(temp, newVersion, binary));
 
   await page.goto(url);
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   const info = page.getByRole('dialog', { name: 'Server info' });
   const current = info.getByRole('listitem').filter({ hasText: 'lan-notes' });
@@ -174,6 +178,7 @@ test('the normal LAN URL requires the terminal code once in the browser tab', as
   await expect(action).toBeVisible();
   await expect(page).toHaveURL(url);
   await info.getByRole('button', { name: 'Close', exact: true }).click();
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   await expect(input).not.toBeVisible();
   await action.click();
@@ -181,6 +186,7 @@ test('the normal LAN URL requires the terminal code once in the browser tab', as
   await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
   await info.getByRole('button', { name: 'Reload to use new version' }).click();
   await expect(page).toHaveURL(url);
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
   await expect(input).not.toBeVisible();
@@ -201,6 +207,7 @@ test('a dev server with --lan and --manage-servers can switch a stable server', 
 
   const { url, code } = await launch(join(temp, 'dev', binary), root, true, ip);
   await page.goto(url);
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   const info = page.getByRole('dialog', { name: 'Server info' });
   await expect(info.getByText('dev', { exact: true })).toBeVisible();

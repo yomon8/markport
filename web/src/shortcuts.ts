@@ -1,5 +1,5 @@
 type Binding = { key: string; mod?: boolean; shift?: boolean; ctrl?: boolean };
-export type ShortcutId = 'pasteMode' | 'themeMenu' | 'contentWidth' | 'pasteView' | 'pasteEscape' | 'pasteIndent' | 'pasteUnindent' | 'serverInfo' | 'serverNext' | 'serverPrevious' | 'serverOpen' | 'search' | 'sidebar' | 'help' | 'close' | 'nextChange' | 'previousChange' | 'reviewNext' | 'treeTab' | 'treeExpand' | 'treeCollapse' | 'treeNext' | 'treePrevious' | 'treeFirst' | 'treeLast' | 'treeOpen' | 'treeClear' | 'tabSwitch' | 'tabFirst' | 'tabLast' | 'vimScroll' | 'vimHalfDown' | 'vimHalfUp' | 'vimEdges' | 'vimTree';
+export type ShortcutId = 'pasteMode' | 'themeMenu' | 'contentWidth' | 'pasteView' | 'pasteEscape' | 'pasteIndent' | 'pasteUnindent' | 'serverInfo' | 'serverNext' | 'serverPrevious' | 'serverOpen' | 'search' | 'contentSearch' | 'readingFocus' | 'commandPalette' | 'sidebar' | 'help' | 'close' | 'nextChange' | 'previousChange' | 'reviewNext' | 'treeTab' | 'treeExpand' | 'treeCollapse' | 'treeNext' | 'treePrevious' | 'treeFirst' | 'treeLast' | 'treeOpen' | 'treeClear' | 'tabSwitch' | 'tabFirst' | 'tabLast' | 'vimScroll' | 'vimHalfDown' | 'vimHalfUp' | 'vimEdges' | 'vimTree';
 type Shortcut = { id: ShortcutId; description: string; group: string; bindings: Binding[] };
 
 export const shortcuts: Shortcut[] = [
@@ -16,6 +16,9 @@ export const shortcuts: Shortcut[] = [
   { id: 'pasteUnindent', description: 'Unindent selected lines', group: 'Paste Markdown', bindings: [{ key: 'Tab', shift: true }] },
   { id: 'contentWidth', description: 'Cycle content width: Full → Standard → Wide → Full', group: 'General', bindings: [{ key: 'W', shift: true }] },
   { id: 'search', description: 'Search files', group: 'General', bindings: [{ key: '/' }, { key: 'k', mod: true }] },
+  { id: 'contentSearch', description: 'Search file contents', group: 'General', bindings: [{ key: 'f', mod: true, shift: true }] },
+  { id: 'readingFocus', description: 'Toggle Markdown focus mode', group: 'General', bindings: [{ key: 'f' }] },
+  { id: 'commandPalette', description: 'Open command palette', group: 'General', bindings: [{ key: 'p', mod: true, shift: true }] },
   { id: 'sidebar', description: 'Toggle file list', group: 'General', bindings: [{ key: 'b', mod: true }] },
   { id: 'serverInfo', description: 'Open server info', group: 'General', bindings: [{ key: 'i', mod: true }] },
   { id: 'help', description: 'Show keyboard shortcuts', group: 'General', bindings: [{ key: '?' }] },
@@ -63,7 +66,7 @@ export function matchesShortcut(event: KeyboardEvent, id: ShortcutId): boolean {
 }
 
 export function editingShortcutTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, [contenteditable]') !== null);
+  return target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [contenteditable]') !== null);
 }
 
 export type SidebarTab = 'file' | 'changes' | 'history';

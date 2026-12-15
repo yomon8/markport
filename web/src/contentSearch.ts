@@ -31,21 +31,28 @@ function renderMatchText(target: HTMLElement, text: string, start?: number, end?
   target.textContent = text;
 }
 
-export function initContentSearch(container: HTMLElement, navigate: (url: string) => void): void {
-  const summary = document.createElement('summary');
-  summary.textContent = 'Search contents';
+export function initContentSearch(container: HTMLElement, navigate: (url: string) => void): HTMLInputElement {
   const form = document.createElement('form');
   form.className = 'content-search-form';
-  form.innerHTML = '<label for="content-query">Text to find</label><div class="content-query-row"><input id="content-query" type="search" required maxlength="200" placeholder="Text to find"><div class="content-search-toggles" role="group" aria-label="Search options"><button type="button" class="tool-icon" id="content-case" aria-label="Match case" title="Match case">Aa</button><button type="button" class="tool-icon" id="content-word" aria-label="Match whole word" title="Match whole word">ab</button><button type="button" class="tool-icon" id="content-regex" aria-label="Use regular expression" title="Use regular expression">.*</button></div></div><label for="content-folder">Folder</label><input id="content-folder" type="text" placeholder="Root (or path/to/folder)"><label for="content-include">Files to include</label><input id="content-include" type="text" placeholder="*.md, docs/**"><label for="content-exclude">Files to exclude</label><input id="content-exclude" type="text" placeholder="*.md, docs/**"><label class="content-search-ignored"><input id="content-ignored" type="checkbox">Include ignored files</label><div class="content-search-actions"><button type="submit">Search</button><button type="button" id="content-cancel" hidden>Cancel</button></div>';
+  form.innerHTML = '<label for="content-query">Text to find</label><div class="content-query-row"><input id="content-query" type="search" required maxlength="200" placeholder="Text to find"><div class="content-search-toggles" role="group" aria-label="Search options"><button type="button" class="tool-icon" id="content-case" aria-label="Match case" title="Match case">Aa</button><button type="button" class="tool-icon" id="content-word" aria-label="Match whole word" title="Match whole word">ab</button><button type="button" class="tool-icon" id="content-regex" aria-label="Use regular expression" title="Use regular expression">.*</button></div></div><details class="content-search-filters"><summary>Filters</summary><div class="content-search-filter-fields"><label for="content-folder">Folder</label><input id="content-folder" type="text" placeholder="Root (or path/to/folder)"><label for="content-include">Files to include</label><input id="content-include" type="text" placeholder="*.md, docs/**"><label for="content-exclude">Files to exclude</label><input id="content-exclude" type="text" placeholder="*.md, docs/**"><label class="content-search-ignored"><input id="content-ignored" type="checkbox">Include ignored files</label></div></details><div class="content-search-actions"><button type="submit">Search</button><button type="button" id="content-cancel" hidden>Cancel</button></div>';
   const query = form.querySelector<HTMLInputElement>('#content-query')!;
   const folder = form.querySelector<HTMLInputElement>('#content-folder')!;
   const cancel = form.querySelector<HTMLButtonElement>('#content-cancel')!;
+  const filters = form.querySelector<HTMLDetailsElement>('.content-search-filters')!;
+  const filterSummary = filters.querySelector('summary')!;
   const options = loadOptions();
   const include = form.querySelector<HTMLInputElement>('#content-include')!;
   const exclude = form.querySelector<HTMLInputElement>('#content-exclude')!;
   const ignored = form.querySelector<HTMLInputElement>('#content-ignored')!;
   include.value = options.include; exclude.value = options.exclude; ignored.checked = options.ignored;
+  function updateFilterCount(): void {
+    const count = [folder.value.trim(), include.value.trim(), exclude.value.trim(), ignored.checked].filter(Boolean).length;
+    filterSummary.textContent = count ? `Filters (${count})` : 'Filters';
+  }
+  updateFilterCount();
+  folder.addEventListener('input', updateFilterCount);
   function saveOptions(): void {
+    updateFilterCount();
     options.include = include.value; options.exclude = exclude.value; options.ignored = ignored.checked;
     memoryOptions = { ...options };
     try { localStorage.setItem(storageKey, JSON.stringify(options)); } catch { /* Keep this tab's options in memory. */ }
@@ -58,7 +65,7 @@ export function initContentSearch(container: HTMLElement, navigate: (url: string
   include.addEventListener('input', saveOptions); exclude.addEventListener('input', saveOptions); ignored.addEventListener('change', saveOptions);
   const status = document.createElement('p'); status.className = 'content-search-status'; status.setAttribute('role', 'status');
   const results = document.createElement('nav'); results.className = 'content-search-results'; results.setAttribute('aria-label', 'Content search results');
-  container.append(summary, form, status, results);
+  container.append(form, status, results);
   let request: AbortController | undefined;
   let version = 0;
 
@@ -83,6 +90,8 @@ export function initContentSearch(container: HTMLElement, navigate: (url: string
     const controller = new AbortController(); request = controller;
     const current = ++version;
     results.replaceChildren();
+    results.scrollTop = 0;
+    container.scrollTop = 0;
     status.textContent = 'Searching…';
     cancel.hidden = false;
     form.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled = true;
@@ -104,27 +113,50 @@ export function initContentSearch(container: HTMLElement, navigate: (url: string
         if (current !== version) return;
         const count = body.matches.length;
         const limit = body.limit === 'timeout' ? ' Search timed out; results are partial.' : body.limit ? ` Partial results: ${body.limit === 'matches' ? 'match' : body.limit === 'files' ? 'file' : body.limit === 'entries' ? 'directory entry' : 'read size'} limit reached.` : '';
-        status.textContent = count ? `${count} ${count === 1 ? 'match' : 'matches'} in ${body.filesScanned} files.${limit}` : `No results in ${body.filesScanned} files.${limit}`;
-        if (body.ignoredSkipped > 0) status.textContent += ` ${body.ignoredSkipped} ignored files skipped.`;
-        const list = document.createElement('ul');
+        const byPath = new Map<string, Match[]>();
         for (const match of body.matches) {
-          const item = document.createElement('li');
-          const link = document.createElement('a');
-          const params = new URLSearchParams({ path: match.path });
-          if (/\.(md|markdown|html|htm)$/i.test(match.path)) params.set('source', '1');
-          link.href = `/?${params}#L${match.line}`;
-          link.addEventListener('click', (event) => {
-            if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault(); navigate(link.href);
-          });
-          const heading = document.createElement('strong'); heading.textContent = `${match.path}:${match.line}`;
-          const before = document.createElement('span'); before.textContent = match.before;
-          const text = document.createElement('span'); text.className = 'match-line';
-          renderMatchText(text, match.text, match.matchStart, match.matchEnd);
-          const after = document.createElement('span'); after.textContent = match.after;
-          link.append(heading, before, text, after); item.append(link); list.append(item);
+          const matches = byPath.get(match.path);
+          if (matches) matches.push(match);
+          else byPath.set(match.path, [match]);
         }
-        results.append(list);
+        status.textContent = count
+          ? `${count} ${count === 1 ? 'match' : 'matches'} in ${byPath.size} ${byPath.size === 1 ? 'file' : 'files'}.${limit}`
+          : `No results (${body.filesScanned} scanned).${limit}`;
+        if (body.ignoredSkipped > 0) status.textContent += ` ${body.ignoredSkipped} ignored ${body.ignoredSkipped === 1 ? 'file' : 'files'} skipped.`;
+        for (const [path, matches] of byPath) {
+          const group = document.createElement('details');
+          group.open = true;
+          const heading = document.createElement('summary');
+          const name = document.createElement('b');
+          name.textContent = path;
+          heading.append(name, document.createTextNode(` (${matches.length})`));
+          const list = document.createElement('ul');
+          for (const match of matches) {
+            const item = document.createElement('li');
+            const link = document.createElement('a');
+            const params = new URLSearchParams({ path: match.path });
+            if (/\.(md|markdown|html|htm)$/i.test(match.path)) params.set('source', '1');
+            link.href = `/?${params}#L${match.line}`;
+            link.addEventListener('click', (event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              results.querySelector('[aria-current]')?.removeAttribute('aria-current');
+              link.setAttribute('aria-current', 'location');
+              navigate(link.href);
+            });
+            link.setAttribute('aria-label', `${match.path}:${match.line} — ${match.text}`);
+            const line = document.createElement('strong'); line.textContent = `Line ${match.line}`;
+            const before = document.createElement('span'); before.textContent = match.before;
+            const text = document.createElement('span'); text.className = 'match-line';
+            renderMatchText(text, match.text, match.matchStart, match.matchEnd);
+            const after = document.createElement('span'); after.textContent = match.after;
+            link.append(line, before, text, after); item.append(link); list.append(item);
+          }
+          group.append(heading, list);
+          results.append(group);
+        }
+        // Short screens may need to scroll past the expanded filters.
+        if (container.scrollHeight > container.clientHeight) container.scrollTop = container.scrollHeight;
       })
       .catch((error: unknown) => {
         if (current !== version) return;
@@ -132,4 +164,5 @@ export function initContentSearch(container: HTMLElement, navigate: (url: string
       })
       .finally(() => finish(current));
   });
+  return query;
 }

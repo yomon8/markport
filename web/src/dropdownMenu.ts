@@ -4,6 +4,7 @@ type DropdownOptions = {
   isOpen?: () => boolean;
   setOpen?: (open: boolean) => void;
   onBeforeOpen?: () => void;
+  allowOutsideDismiss?: () => boolean;
   signal?: AbortSignal;
 };
 
@@ -55,7 +56,7 @@ export function bindDropdownMenu(options: DropdownOptions): {
   }, { signal });
 
   document.addEventListener('pointerdown', (event) => {
-    if (!isOpen() || !(event.target instanceof Node)) return;
+    if (!isOpen() || !(event.target instanceof Node) || options.allowOutsideDismiss?.() === false) return;
     if (!menu.contains(event.target) && !button.contains(event.target)) close(false);
   }, { signal });
 

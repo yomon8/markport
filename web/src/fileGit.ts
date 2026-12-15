@@ -34,6 +34,7 @@ export function swapFilePanes(url: URL): URL {
     if (b === null) target.searchParams.delete(left); else target.searchParams.set(left, b);
     if (a === null) target.searchParams.delete(right); else target.searchParams.set(right, a);
   }
+  target.searchParams.delete('review');
   target.hash = '';
   return target;
 }

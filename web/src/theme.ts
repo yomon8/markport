@@ -40,7 +40,7 @@ export function effectiveTheme(): ColorScheme {
   return themes.find((theme) => theme.id === effectiveThemeId())!.scheme!;
 }
 
-export function initTheme(button: HTMLButtonElement, redraw: () => void): void {
+export function initTheme(button: HTMLButtonElement, redraw: () => void, afterSelect?: () => void): void {
   const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
   const menu = document.createElement('div'); menu.id = 'theme-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Theme'); menu.hidden = true;
   button.after(menu); button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-controls', menu.id); button.setAttribute('aria-expanded', 'false');
@@ -53,6 +53,7 @@ export function initTheme(button: HTMLButtonElement, redraw: () => void): void {
       const changed = apply();
       if (changed) redraw();
       close();
+      afterSelect?.();
     });
     menu.append(item); return item;
   });

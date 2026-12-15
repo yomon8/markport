@@ -121,20 +121,27 @@ function fileLink(node: Node, selected: string, positions?: number[], line?: num
     link.href += `#L${line}`;
   }
   link.title = ignored ? `${destination} (ignored by Git)` : destination;
+  link.setAttribute('aria-label', positions ? destination : node.name);
   if (ignored) link.dataset.ignored = 'true';
   if (recentlyUpdated) link.dataset.recentlyUpdated = 'true';
   link.className = `file file-${fileKind(node.name)}`;
   link.innerHTML = icon(node.name);
   const label = document.createElement('span'); label.className = 'node-label';
+  const start = node.path.lastIndexOf('/') + 1;
+  const extension = node.name.lastIndexOf('.');
+  const boundary = extension > 0 ? extension : node.name.length;
+  const name = document.createElement('span'); name.className = 'node-file-name';
+  const stem = document.createElement('span'); stem.className = 'node-stem';
+  stem.append(highlighted(node.name.slice(0, boundary), positions ?? [], start));
+  const suffix = document.createElement('span'); suffix.className = 'node-suffix';
+  suffix.append(highlighted(node.name.slice(boundary), positions ?? [], start + boundary));
+  if (line) suffix.append(document.createTextNode(`:${line}`));
+  name.append(stem, suffix); label.append(name);
   if (positions) {
-    link.setAttribute('aria-label', destination);
-    const start = node.path.lastIndexOf('/') + 1;
-    const name = document.createElement('span'); name.className = 'node-file-name'; name.append(highlighted(node.name, positions, start)); label.append(name);
-    if (line) name.append(document.createTextNode(`:${line}`));
     if (start) {
       const parent = document.createElement('span'); parent.className = 'node-parent-path'; parent.append(highlighted(node.path.slice(0, start - 1), positions, 0)); label.append(parent);
     }
-  } else label.textContent = node.name;
+  }
   link.append(label);
   if (node.path === selected) link.setAttribute('aria-current', 'page');
   const right = document.createElement('button'); right.type = 'button'; right.className = 'open-right'; right.dataset.rightPath = node.path;

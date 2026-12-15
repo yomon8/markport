@@ -115,8 +115,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r)
 		return
 	}
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", "GET")
+	if r.Method != http.MethodGet && !(r.Method == http.MethodHead && r.URL.Path == "/api/file") {
+		allow := "GET"
+		if r.URL.Path == "/api/file" {
+			allow = "GET, HEAD"
+		}
+		w.Header().Set("Allow", allow)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -429,10 +433,23 @@ func (s *Server) gitFileAt(w http.ResponseWriter, r *http.Request) {
 		gitError(w, err)
 		return
 	}
+	output := ""
+	if file.Kind == "text" {
+		ext := strings.ToLower(path.Ext(name))
+		if r.URL.Query().Get("preview") == "1" && (ext == ".md" || ext == ".markdown") {
+			output, err = render.Markdown(name, file.Content)
+			if err != nil {
+				apiError(w, err)
+				return
+			}
+		} else {
+			output = render.Code(name, file.Content)
+		}
+	}
 	gitReply(w, r, struct {
 		gitdiff.FileRevision
 		HTML string `json:"html"`
-	}{file, render.Code(name, file.Content)})
+	}{file, output})
 }
 
 func (s *Server) gitBlame(w http.ResponseWriter, r *http.Request) {
@@ -618,6 +635,26 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	name, err := queryPath(r)
 	if err != nil {
 		apiError(w, err)
+		return
+	}
+	if r.Method == http.MethodHead {
+		f, err := s.Files.Open(name)
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		if !info.Mode().IsRegular() {
+			apiError(w, files.ErrType)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	if strings.EqualFold(path.Ext(name), ".pdf") {

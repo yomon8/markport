@@ -12,6 +12,7 @@ const choices: { id: Width; label: string }[] = [
 export function createContentWidth(): {
   createButton: () => HTMLButtonElement;
   cycle: () => void;
+  preference: HTMLLabelElement;
   dispose: () => void;
 } {
   const lifetime = new window.AbortController(); const { signal } = lifetime;
@@ -28,6 +29,13 @@ export function createContentWidth(): {
     }, { signal });
     menu.append(item); return item;
   });
+  const preference = document.createElement('label');
+  preference.textContent = 'Content width';
+  const picker = document.createElement('select');
+  picker.setAttribute('aria-label', preference.textContent);
+  for (const choice of choices) picker.add(new Option(choice.label, choice.id));
+  picker.addEventListener('change', () => select(picker.value as Width), { signal });
+  preference.append(picker);
   function read(): Width {
     try { const saved = localStorage.getItem(storageKey); return choices.find((choice) => choice.id === saved)?.id ?? 'full'; }
     catch { return 'full'; }
@@ -40,6 +48,7 @@ export function createContentWidth(): {
   function label(): string { return `Content width: ${choices.find((choice) => choice.id === selected)!.label}`; }
   function apply(): void {
     document.documentElement.dataset.contentWidth = selected;
+    picker.value = selected;
     for (const button of buttons) {
       if (!button.isConnected) { buttons.delete(button); continue; }
       setToolButton(button, 'contentWidth', label());
@@ -88,6 +97,7 @@ export function createContentWidth(): {
   }, { signal });
   apply();
   return {
+    preference,
     cycle: () => select(choices[(choices.findIndex((choice) => choice.id === selected) + 1) % choices.length].id),
     createButton: () => {
       for (const button of buttons) if (!button.isConnected) buttons.delete(button);

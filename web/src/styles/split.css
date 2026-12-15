@@ -228,3 +228,117 @@
   color: var(--accent);
   white-space: nowrap;
 }
+
+/* The container follows manual pane and sidebar resizing as well as viewport changes. */
+@media (min-width: 701px) {
+  .layout.split :is(#main, #right-pane) {
+    container: reading-pane / inline-size;
+  }
+
+  @container reading-pane (max-width: 640px) {
+    .layout.split :is(#file-title, #right-title) {
+      display: grid;
+      align-content: center;
+      justify-content: stretch;
+      gap: 4px;
+      padding: 5px 0;
+      min-height: 67px;
+    }
+
+    .layout.split :is(#file-title, #right-title) .breadcrumbs {
+      width: auto;
+      min-width: 0;
+      align-items: center;
+      overflow: hidden;
+      white-space: nowrap;
+      padding-right: 72px;
+    }
+
+    .layout.split .breadcrumbs strong {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .layout.split :is(#file-title .title-actions, #right-title .right-actions) {
+      position: static;
+      flex-wrap: nowrap;
+      align-items: center;
+      white-space: nowrap;
+    }
+
+    .layout.split :is(.title-actions, .right-actions) > :is(.kind-badge, .interactive-toggle, #right-interactive, .title-auxiliary, .diff-navigation, .content-width-toggle),
+    .layout.split .secondary-view,
+    .layout.split .right-actions > button:not(:is(.right-more, #right-close, #right-contents)) {
+      display: none;
+    }
+
+    .layout.split :is(.title-actions, .right-actions) > .title-more,
+    .layout.split #right-close {
+      display: inline-grid;
+      place-items: center;
+      width: 30px;
+      height: 28px;
+      position: absolute;
+      top: 5px;
+      right: 0;
+    }
+
+    .layout.split #right-title .title-more {
+      right: 34px;
+    }
+
+    .layout.split :is(.title-actions, .right-actions) > .title-icon[aria-label="Contents"] {
+      min-width: 27px;
+    }
+
+    .layout.split :is(.title-actions, .right-actions) .view-segment button {
+      padding-inline: 5px;
+      font-size: 11px;
+    }
+
+    .layout.split .title-menu:not([hidden]) {
+      display: grid;
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      z-index: 12;
+      min-width: min(170px, 100%);
+      max-width: 100%;
+      max-height: calc(100dvh - 145px);
+      overflow: auto;
+      padding: 4px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      box-shadow: 0 8px 24px #0004;
+    }
+
+    .layout.split .title-menu button {
+      text-align: left;
+      border: 0;
+      background: transparent;
+    }
+
+    .layout.split .title-menu button:is(:hover, :focus-visible) {
+      background: var(--hover);
+    }
+  }
+
+  @container reading-pane (max-width: 250px) {
+    .layout.split :is(.source-views, #right-views):not([hidden]) {
+      order: -1;
+    }
+
+    .layout.split :is(.title-actions, .right-actions) > .view-segment:has(~ :is(.source-views, #right-views):not([hidden])) button:not([aria-pressed="true"]),
+    .layout.split :is(.title-actions, .right-actions) > .view-segment:has(~ :is(.source-views, #right-views):not([hidden])) .change-dot {
+      display: none;
+    }
+  }
+
+  @container reading-pane (max-width: 150px) {
+    .layout.split :is(.title-actions, .right-actions) > :is(.file-views, .review-views, .right-file-views, .title-icon[aria-label="Contents"]) {
+      display: none;
+    }
+  }
+}

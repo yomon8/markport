@@ -796,3 +796,38 @@ func TestConfigAPI(t *testing.T) {
 		t.Fatalf("Host: %d", response.Code)
 	}
 }
+
+func TestFileHeadChecksExistenceWithoutRendering(t *testing.T) {
+	app, dir := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/file?path=readme.md", nil)
+	req.Host = "localhost:3000"
+	response := httptest.NewRecorder()
+	app.ServeHTTP(response, req)
+	if response.Code != http.StatusMethodNotAllowed || response.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST: %d %s", response.Code, response.Header().Get("Allow"))
+	}
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		want int
+	}{
+		{"/api/file?path=readme.md", http.StatusOK},
+		{"/api/file?path=missing.md", http.StatusNotFound},
+		{"/api/file?path=docs", http.StatusForbidden},
+		{"/api/file?path=..%2Freadme.md", http.StatusBadRequest},
+		{"/api/tree", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(http.MethodHead, tc.path, nil)
+		req.Host = "localhost:3000"
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req)
+		if w.Code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.path, w.Code, tc.want)
+		}
+		if w.Code == http.StatusOK && w.Body.Len() != 0 {
+			t.Errorf("%s: HEAD returned %q", tc.path, w.Body.String())
+		}
+	}
+}

@@ -435,3 +435,49 @@
   font-family: var(--mono);
   font-size: 13px;
 }
+
+#command-palette {
+  width: min(520px, calc(100vw - 24px));
+}
+
+.palette-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-weight: 650;
+}
+
+#command-palette p:empty {
+  display: none;
+}
+
+#command-palette ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  max-height: min(50dvh, 360px);
+  overflow: auto;
+}
+
+#command-palette li button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+}
+
+#command-palette li button:hover,
+#command-palette [aria-selected="true"] {
+  background: var(--accent-soft);
+}
+
+#command-palette kbd {
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}

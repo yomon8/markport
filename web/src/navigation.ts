@@ -1,7 +1,7 @@
 import { fileView, type FileView } from './fileGit';
 import type { SidebarTab } from './shortcuts';
 
-export type AppMode = FileView | 'changes' | 'paste' | 'history';
+export type AppMode = FileView | 'changes' | 'paste' | 'history' | 'review-base';
 
 export function selectedPath(href = location.href): string {
   return new URL(href).searchParams.get('path') ?? '';
@@ -14,12 +14,18 @@ export function selectedBase(href = location.href): string {
 export function selectedMode(href = location.href): AppMode {
   const url = new URL(href);
   const view = url.searchParams.get('view');
-  if (view === 'history' || view === 'paste' || view === 'changes') return view;
+  if (view === 'history' || view === 'paste' || view === 'changes' || (view === 'review-base' && url.searchParams.has('path'))) return view;
   return url.searchParams.get('path') ? fileView(url, 'left') : 'file';
 }
 
-export function sidebarPanelForMode(mode: AppMode): SidebarTab {
-  return mode === 'history' ? 'history' : mode === 'changes' || mode === 'diff' ? 'changes' : 'file';
+export function isReviewing(href = location.href): boolean {
+  const mode = selectedMode(href);
+  return mode === 'diff' || mode === 'review-base'
+    || (mode === 'file' && new URL(href).searchParams.get('review') === '1' && Boolean(selectedPath(href)));
+}
+
+export function sidebarPanelForMode(mode: AppMode, href = location.href): SidebarTab {
+  return mode === 'history' ? 'history' : mode === 'changes' || mode === 'diff' || mode === 'review-base' || (mode === 'file' && isReviewing(href)) ? 'changes' : 'file';
 }
 
 export function fileURL(path: string): string {
