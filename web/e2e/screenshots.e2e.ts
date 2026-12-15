@@ -66,7 +66,7 @@ async function useTheme(page: Page, theme: 'light' | 'dark' | 'sepia' | 'nord'):
 
 async function searchContent(page: Page): Promise<void> {
   await page.goto(url('?path=README.md'));
-  await page.locator('#content-search summary').click();
+  await page.locator('#search-mode-contents').click();
   await page.locator('#content-query').fill('markport');
   await page.locator('#content-search').getByRole('button', { name: 'Search' }).click();
   await expect(page.locator('.content-search-results a').first()).toBeVisible();

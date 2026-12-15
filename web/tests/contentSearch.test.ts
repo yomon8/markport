@@ -5,7 +5,7 @@ beforeEach(() => { vi.resetModules(); localStorage.clear(); document.body.replac
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function mount() {
-  const container = document.createElement('details'); document.body.append(container);
+  const container = document.createElement('section'); document.body.append(container);
   const navigate = vi.fn();
   const { initContentSearch } = await import('../src/contentSearch');
   initContentSearch(container, navigate);
@@ -32,7 +32,7 @@ it('sends all options and navigates to a matching source line', async () => {
   await vi.waitFor(() => expect(container.querySelector('.content-search-results a')).not.toBeNull());
   const params = new URL(fetch.mock.calls[0][0], location.href).searchParams;
   expect(Object.fromEntries(params)).toEqual({ q: 'bug-\\d+', folder: 'docs', case: '1', word: '1', regex: '1', ignored: '1', include: '*.md, docs/**', exclude: '*.lock' });
-  expect(container.querySelector('[role=status]')?.textContent).toContain('4 ignored files skipped');
+  expect(container.querySelector('[role=status]')?.textContent).toBe('1 match in 1 file. 4 ignored files skipped.');
   container.querySelector<HTMLAnchorElement>('.content-search-results a')!.click();
   expect(navigate).toHaveBeenCalledOnce();
   const target = new URL(navigate.mock.calls[0][0]);

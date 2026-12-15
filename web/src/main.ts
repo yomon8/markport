@@ -8,7 +8,7 @@ import { createFileSearch } from './fileSearch';
 import { createOutline } from './outline';
 import { findMarkdownAnchor } from './markdownAnchor';
 import { createContentDecoration } from './contentDecorate';
-import { FileGitView, fileViewURL, type FileView } from './fileGit';
+import { FileGitView, fileViewURL, type FileRevision, type FileView } from './fileGit';
 import { iconSVG, setIcon } from './icons';
 import './style.css';
 import { createActivePane } from './activePane';
@@ -20,6 +20,10 @@ import { effectiveTheme, initTheme } from './theme';
 import { renderDiff, type ChangesReply, type DiffReply } from './diff';
 import { comparisonURL, historyURL, type HistoryPage } from './history';
 import { initContentSearch } from './contentSearch';
+import { createSidebar } from './sidebar';
+import { createRecentFiles } from './recentFiles';
+import { createCommandPalette } from './commandPalette';
+import { createReadingFocus } from './readingFocus';
 import { setToolButton } from './toolButtons';
 import { createPasteEditor } from './pasteEditor';
 import { createContentWidth } from './contentWidth';
@@ -33,7 +37,7 @@ import { createPrintView, printFile } from './printView';
 import { matchesShortcut, nextSidebarTab, shortcutText } from './shortcuts';
 import { bindDropdownMenu } from './dropdownMenu';
 import {
-  buildNavigationTarget, classifyInAppLink, fileURL, isLineHash, pdfFileURL,
+  buildNavigationTarget, classifyInAppLink, fileURL, isLineHash, isReviewing, pdfFileURL,
   selectedBase, selectedMode, selectedPath as selected, sidebarPanelForMode, type AppMode,
 } from './navigation';
 import { registerGlobalShortcuts } from './globalShortcuts';
@@ -59,13 +63,38 @@ const tree = document.querySelector<HTMLElement>('#tree')!;
 const changesTree = document.querySelector<HTMLElement>('#changes-tree')!;
 const historyTree = document.querySelector<HTMLElement>('#history-tree')!;
 const filesPanel = document.querySelector<HTMLElement>('#files-panel')!;
-const contentSearch = document.createElement('details');
+const searchModes = document.createElement('div');
+searchModes.className = 'search-modes view-segment';
+searchModes.setAttribute('role', 'group');
+searchModes.setAttribute('aria-label', 'Search mode');
+searchModes.innerHTML = '<button type="button" id="search-mode-files">File names</button><button type="button" id="search-mode-contents">Contents</button>';
+const filesSearchForm = filesPanel.querySelector('form')!;
+const filesModeButton = searchModes.querySelector<HTMLButtonElement>('#search-mode-files')!;
+const contentsModeButton = searchModes.querySelector<HTMLButtonElement>('#search-mode-contents')!;
+filesModeButton.title = `Search file names (${shortcutText('search')})`;
+contentsModeButton.title = `Search contents (${shortcutText('contentSearch')})`;
+const contentSearch = document.createElement('section');
 contentSearch.id = 'content-search';
 const filesList = document.createElement('div');
 filesList.id = 'files-list';
-filesPanel.querySelector('form')!.after(filesList);
-filesList.append(contentSearch, tree);
-initContentSearch(contentSearch, openSelectedFile);
+filesSearchForm.before(searchModes);
+filesSearchForm.after(filesList, contentSearch);
+filesList.append(tree);
+const contentQuery = initContentSearch(contentSearch, (href) => {
+  openSelectedFile(href, true);
+  sidebarControls.closeDrawer();
+});
+function setSearchMode(mode: 'files' | 'contents'): void {
+  const files = mode === 'files';
+  filesModeButton.setAttribute('aria-pressed', String(files));
+  contentsModeButton.setAttribute('aria-pressed', String(!files));
+  filesSearchForm.hidden = filesList.hidden = !files;
+  contentSearch.hidden = files;
+}
+filesModeButton.addEventListener('click', () => setSearchMode('files'));
+contentsModeButton.addEventListener('click', () => setSearchMode('contents'));
+setSearchMode('files');
+
 const filesTab = document.querySelector<HTMLButtonElement>('#files-tab')!;
 const changesTab = document.querySelector<HTMLButtonElement>('#changes-tab')!;
 const historyTab = document.querySelector<HTMLButtonElement>('#history-tab')!;
@@ -73,12 +102,13 @@ const content = document.querySelector<HTMLElement>('#content')!;
 const title = document.querySelector<HTMLElement>('#file-title')!;
 const search = document.querySelector<HTMLInputElement>('#search')!;
 const count = document.querySelector<HTMLElement>('#result-count')!;
+const recentFiles = createRecentFiles(search, filesList, openSelectedFile);
 const collapseAll = document.querySelector<HTMLButtonElement>('#collapse-all')!;
 const connection = document.querySelector<HTMLElement>('#connection')!;
 const banner = document.querySelector<HTMLElement>('#connection-banner')!;
 const layout = document.querySelector<HTMLElement>('.layout')!;
 const reload = document.querySelector<HTMLButtonElement>('#reload')!;
-const helpToggle = document.createElement('button'); helpToggle.id = 'help-toggle'; helpToggle.type = 'button'; helpToggle.textContent = '?';
+const helpToggle = document.createElement('button'); helpToggle.id = 'help-toggle'; helpToggle.type = 'button'; helpToggle.textContent = 'Keyboard shortcuts';
 helpToggle.setAttribute('aria-label', `Keyboard shortcuts (${shortcutText('help')})`); helpToggle.title = `Keyboard shortcuts (${shortcutText('help')})`;
 reload.before(helpToggle);
 const shortcutHelp = createShortcutHelp(helpToggle);
@@ -100,7 +130,7 @@ const availability = createServerAvailability((state) => {
     state === 'replaced' ? 'A different Markport is responding on this port.' : '';
   serverInfo.setSavedOnly(state !== 'normal');
   if ((state === 'normal' && active === showServers) || (useServer.hidden && active === useServer)) {
-    (state === 'normal' ? infoToggle : showServers).focus();
+    (state === 'normal' ? headerMore : showServers).focus();
   }
   if (state !== 'offline') requestRefresh(false);
 });
@@ -112,9 +142,19 @@ pasteToggle.title = `Paste Markdown (${shortcutText('pasteMode')})`;
 const headerMore = document.querySelector<HTMLButtonElement>('#header-more')!;
 const headerExtras = document.querySelector<HTMLElement>('#header-extras')!;
 const tabTitleButton = document.createElement('button'); tabTitleButton.id = 'tab-title-toggle'; tabTitleButton.type = 'button';
-tabTitleButton.textContent = 'Title'; tabTitleButton.setAttribute('aria-label', 'Title'); tabTitleButton.title = 'Set tab title';
-headerExtras.append(tabTitleButton);
-const tabTitle = new TabTitle(tabTitleButton, (path, branch) => {
+tabTitleButton.textContent = 'Browser tab title';
+headerMore.after(headerExtras);
+headerMore.before(pasteToggle, reload);
+headerExtras.setAttribute('role', 'group');
+headerExtras.setAttribute('aria-label', 'App settings');
+headerExtras.append(contentWidth.preference, tabTitleButton, infoToggle, helpToggle, recentFiles.preference);
+const commandsToggle = document.createElement('button');
+commandsToggle.type = 'button';
+commandsToggle.textContent = 'Commands';
+commandsToggle.title = `Commands (${shortcutText('commandPalette')})`;
+headerExtras.append(commandsToggle);
+const tabTitle = new TabTitle(tabTitleButton, (path, branch, rootId) => {
+  if (recentFiles.setRoot(rootId) && displayedMode === 'file' && displayedPath && displayedHTML) recentFiles.record(displayedPath);
   const label = document.querySelector<HTMLElement>('#root-name')!;
   if (!path) return;
   label.textContent = `${path}${branch ? ` · ${branch}` : ''}`;
@@ -124,6 +164,7 @@ const tabTitle = new TabTitle(tabTitleButton, (path, branch) => {
 void tabTitle.reload();
 const main = document.querySelector<HTMLElement>('#main')!;
 const rightPane = document.querySelector<HTMLElement>('#right-pane')!;
+const readingFocus = createReadingFocus(app, main, rightPane, () => activePane.current());
 const activePane = createActivePane({ left: main, right: rightPane, leftTitle: title, rightTitle: document.querySelector<HTMLElement>('#right-title')!, onChange: () => { void syncSelectedFile(); } });
 let fileSelectionVersion = 0;
 const splitResize = createSplitResize({ container: layout, left: main, right: rightPane, handle: document.querySelector<HTMLElement>('#split-resize')!, storageKey: 'markport-file-split-ratio', horizontal: () => window.innerWidth > 700 });
@@ -135,18 +176,21 @@ const progress = document.querySelector<HTMLElement>('#progress')!;
 const outline = document.querySelector<HTMLElement>('#outline')!;
 const sidebar = document.querySelector<HTMLElement>('#sidebar')!;
 const drawerToggle = document.querySelector<HTMLButtonElement>('#drawer-toggle')!;
-drawerToggle.title = `Open file list (${shortcutText('sidebar')})`;
 const sidebarToggle = document.querySelector<HTMLButtonElement>('#sidebar-toggle')!;
-sidebarToggle.title = `Collapse sidebar (${shortcutText('sidebar')})`;
+const sidebarControls = createSidebar(sidebar, drawerToggle, sidebarToggle);
 const view = new TreeView(tree, search, count, collapseAll, selectedFile,
   (path) => { void directoryBrowser.openDirectory(path).catch(() => status('Refresh failed. Please try again.', 'error')); },
   (path, offset) => { void directoryBrowser.openDirectory(path, offset).catch(() => status('Refresh failed. Please try again.', 'error')); },
   (query) => onSearchChange(query));
 let displayedPath = ''; let displayedHTML = ''; let displayedSource = false; let sourceMode = new URL(location.href).searchParams.get('source') === '1';
-let displayedMode: AppMode = 'file'; let lastFilePath = '';
+let displayedMode: AppMode = 'file'; let displayedReviewing = false; let lastFilePath = '';
 let sidebarPanel: 'file' | 'changes' | 'history' = sidebarPanelForMode(selectedMode());
 let keepTabFocus = false;
 let keyboardTreePath = '';
+const reviewScroll = new Map<string, number>();
+function reviewScrollKey(url: URL): string {
+  return JSON.stringify([selectedBase(url.href), selected(url.href), selectedMode(url.href), url.searchParams.get('source')]);
+}
 let rememberedBase = new URL(location.href).searchParams.get('base') ?? '';
 let displayedTag = '';
 let displayedTagCheckedAt = 0;
@@ -184,17 +228,18 @@ const preview = createPreview({
   content, rightContent, selected: (pane) => pane === 'left' ? selected() : rightSelected(),
   navigate, openRight: (path) => openRight(path), requestRefresh, refreshRight: () => { void refreshRight(); },
   invalidate: () => { displayedHTML = ''; displayedTag = ''; rightController.invalidate(); },
-  onInstance: () => { gitCache.clear(); configDirty = true; gitChangesDirty = true; void tabTitle.reload(true); void serverInfo.reloadIfOpen(); },
+  onInstance: () => { recentFiles.setRoot(''); gitCache.clear(); configDirty = true; gitChangesDirty = true; void tabTitle.reload(true); void serverInfo.reloadIfOpen(); },
 });
 const { syncPreviewInstance, createPreviewFrame, createPDFFrame, filePreviewKey } = preview;
 const rightController = createRightPane({
-  main, layout, rightPane, rightContent, sidebar, contentWidth, activePane, splitResize,
+  main, layout, rightPane, rightContent, closeDrawer: sidebarControls.closeDrawer, contentWidth, activePane, splitResize,
   selected, selectedMode, getSourceMode: () => sourceMode, setSourceMode: (value) => { sourceMode = value; },
   setSidebarPanel: (mode) => { sidebarPanel = mode; }, getRememberedBase: () => rememberedBase,
   getGit, saveScroll, requestRefresh, syncSelectedFile, preview,
   decorateContent: (root, path) => decorateContent(root, path),
   highlightCodeLines: (scroll, root, hash) => highlightCodeLines(scroll, root, hash),
   updateRightOutline: () => updateRightOutline(), downloadFile, openPDF,
+  onFileOpened: recentFiles.record, toggleReadingFocus: readingFocus.toggle,
   printFile: (path, opener) => printView.open(printFile(path), opener),
 });
 const { rightSelected, openRight, refreshRight } = rightController;
@@ -216,18 +261,23 @@ const directoryBrowser = createDirectoryBrowser({
 });
 const { ensureSelectedPath, loadOpenDirectories, refreshDirectories } = directoryBrowser;
 const changesView = createChangesView({
-  content, title, outline, main, changesTree, historyTree, changesTab, sidebar, sidebarToggle,
+  content, title, outline, main, changesTree, historyTree, changesTab,
   view, tabTitle, contentWidth, preview, printView, selected, selectedMode, selectedBase,
   getSourceMode: () => sourceMode, setSourceMode: (value) => { sourceMode = value; },
   getRememberedBase: () => rememberedBase, getRootName: () => rootName,
   getDisplayedHTML: () => displayedHTML, setDisplayedHTML: (html) => { displayedHTML = html; },
   getDisplayedPath: () => displayedPath, getDisplayedMode: () => displayedMode,
-  showFiles: () => { sidebarPanel = 'file'; showSidebar(sidebarPanel); },
-  selectFileView, navigate, openRight, openPDF, downloadFile, requestRefresh, getGit,
+  showFiles: () => { sidebarPanel = 'file'; showSidebar(sidebarPanel); sidebarControls.open(); setSearchMode('files'); },
+  selectFileView, selectReviewView, navigate, openRight, openPDF, downloadFile, requestRefresh, getGit,
+  toggleReadingFocus: readingFocus.toggle,
 });
 const { showTitle, syncComparisonControls, diffNeighbor, markReviewedAndNext } = changesView;
-const savedWidth = Number(localStorage.getItem('markport-sidebar-width'));
-if (savedWidth >= 200 && savedWidth <= 480) document.documentElement.style.setProperty('--sidebar-width', `${savedWidth}px`);
+let sidebarWidth = 280;
+try {
+  const savedWidth = Number(localStorage.getItem('markport-sidebar-width'));
+  if (savedWidth >= 200 && savedWidth <= 480) sidebarWidth = savedWidth;
+} catch { /* Storage may be unavailable. */ }
+document.documentElement.style.setProperty('--sidebar-width', `${sidebarWidth}px`);
 
 function selectedFile(): string { return activePane.current() === 'right' && rightSelected() ? rightSelected() : selected(); }
 async function syncSelectedFile(): Promise<void> {
@@ -259,8 +309,19 @@ function openPDF(path: string): void { window.open(pdfFileURL(path), '_blank', '
 const leftFileGit = new FileGitView(content, 'left', getGit, (url) => navigate(url.href));
 function selectFileView(mode: FileView): void {
   const url = fileViewURL(new URL(location.href), 'left', mode);
-  if (mode === 'diff' && rememberedBase) url.searchParams.set('base', rememberedBase);
+  url.searchParams.delete('review');
+  if (mode === 'diff') {
+    if (rememberedBase) url.searchParams.set('base', rememberedBase);
+    else url.searchParams.delete('base');
+  }
   if (sourceMode) url.searchParams.set('source', '1');
+  navigate(url.href);
+}
+function selectReviewView(mode: 'diff' | 'current' | 'base'): void {
+  const url = fileViewURL(new URL(location.href), 'left', 'file');
+  url.searchParams.delete('review');
+  if (mode === 'current') url.searchParams.set('review', '1');
+  else url.searchParams.set('view', mode === 'diff' ? 'diff' : 'review-base');
   navigate(url.href);
 }
 function showSidebar(mode: 'file' | 'changes' | 'history'): void {
@@ -269,13 +330,22 @@ function showSidebar(mode: 'file' | 'changes' | 'history'): void {
     tab.setAttribute('aria-selected', String(mode === value)); tab.tabIndex = mode === value ? 0 : -1;
   }
 }
+function focusSearch(mode: 'files' | 'contents'): void {
+  readingFocus.close();
+  headerMenu.close();
+  sidebarPanel = 'file';
+  showSidebar(sidebarPanel);
+  sidebarControls.open();
+  setSearchMode(mode);
+  (mode === 'files' ? search : contentQuery).focus();
+}
 function saveScroll(markdownAnchorEntry?: string): void {
   const state = { ...history.state, scroll: main.scrollTop, rightScroll: rightPane.scrollTop };
   if (markdownAnchorEntry) state.markdownAnchorEntry = markdownAnchorEntry;
   history.replaceState(state, '', location.href);
 }
 function leftMarkdownAnchor(hash: string): HTMLElement | null {
-  if (content.dataset.kind !== 'markdown' || displayedPath !== selected() || selectedMode() !== 'file' || sourceMode) return null;
+  if (content.dataset.kind !== 'markdown' || displayedPath !== selected() || !['file', 'review-base'].includes(selectedMode()) || sourceMode) return null;
   return findMarkdownAnchor(content, hash);
 }
 function restoreMarkdownAnchorScroll(): void {
@@ -283,7 +353,7 @@ function restoreMarkdownAnchorScroll(): void {
   if (state?.markdownAnchorEntry !== href) return;
   // Restore the scroll container after the browser finishes traversing history.
   requestAnimationFrame(() => {
-    if (location.href !== href || displayedPath !== selected() || displayedMode !== 'file' || sourceMode) return;
+    if (location.href !== href || displayedPath !== selected() || displayedMode !== selectedMode() || sourceMode) return;
     const anchor = leftMarkdownAnchor(location.hash);
     if (anchor) anchor.scrollIntoView();
     else if (typeof state.scroll === 'number') main.scrollTop = state.scroll;
@@ -291,12 +361,30 @@ function restoreMarkdownAnchorScroll(): void {
 }
 function navigate(url: string, keepTreeFocus = false): void {
   const target = buildNavigationTarget(url);
+  if (selected(target.href) !== selected() || selectedMode(target.href) !== selectedMode()) readingFocus.close();
   keyboardTreePath = keepTreeFocus ? target.searchParams.get('path') ?? '' : '';
-  if (target.href === location.href) { if (!highlightCodeLines(true)) leftMarkdownAnchor(target.hash)?.scrollIntoView(); return; }
+  if (target.href === location.href) {
+    if (!keepTreeFocus) sidebarControls.closeDrawer();
+    if (!highlightCodeLines(true)) leftMarkdownAnchor(target.hash)?.scrollIntoView();
+    return;
+  }
   pendingLineJump = isLineHash(target.hash);
   pendingMarkdownJump = Boolean(target.hash);
-  if (target.searchParams.get('view') === 'changes' || target.searchParams.get('view') === 'diff') rememberedBase = target.searchParams.get('base') ?? '';
-  saveScroll(); pasteVersion++; lineRangeAnchor = 0; history.pushState({ scroll: 0, rightScroll: rightPane.scrollTop }, '', target); sidebarPanel = sidebarPanelForMode(selectedMode()); sourceMode = target.searchParams.get('source') === '1'; if (!keepTreeFocus) sidebar.classList.remove('open'); requestRefresh();
+  if (isReviewing()) {
+    if (reviewScroll.size >= 90) reviewScroll.delete(reviewScroll.keys().next().value!);
+    reviewScroll.set(reviewScrollKey(new URL(location.href)), main.scrollTop);
+  }
+  const reviewTarget = isReviewing(target.href);
+  if (target.searchParams.get('view') === 'changes' || reviewTarget) rememberedBase = selectedBase(target.href);
+  saveScroll();
+  pasteVersion++;
+  lineRangeAnchor = 0;
+  const scroll = reviewTarget ? reviewScroll.get(reviewScrollKey(target)) ?? 0 : 0;
+  history.pushState({ scroll, rightScroll: rightPane.scrollTop }, '', target);
+  sidebarPanel = sidebarPanelForMode(selectedMode());
+  sourceMode = target.searchParams.get('source') === '1';
+  if (!keepTreeFocus) sidebarControls.closeDrawer();
+  requestRefresh();
 }
 const liveMessage = 'Live · auto-refresh on';
 function status(message: string, state: 'ok' | 'connecting' | 'error'): void {
@@ -308,20 +396,16 @@ function status(message: string, state: 'ok' | 'connecting' | 'error'): void {
     if (state === 'error') { const button = document.createElement('button'); button.textContent = 'Refresh now'; button.addEventListener('click', manualRefresh); banner.append(button); }
   }
 }
-async function getFile(path: string, source: boolean, expectedRevision: number): Promise<FileReply | null> {
+async function getFile(path: string, source: boolean): Promise<{ value: FileReply | null; tag?: string }> {
   const headers: Record<string, string> = {};
   if (path === displayedPath && source === displayedSource && displayedHTML && displayedTag && Date.now() - displayedTagCheckedAt < 60000) headers['If-None-Match'] = displayedTag;
   let response: Response;
   try { response = await fetch(`/api/file?path=${encodeURIComponent(path)}${source ? '&source=1' : ''}`, { cache: 'no-store', headers }); }
   catch { throw new RequestError('network', 'Cannot connect'); }
-  if (response.status === 304) return null;
+  if (response.status === 304) return { value: null };
   const body = await response.json() as FileReply & ApiError;
   if (!response.ok) throw new RequestError(body.error ?? 'network', body.message ?? `HTTP ${response.status}`);
-  if (expectedRevision === refresh.revision) {
-    displayedTag = response.headers?.get('ETag') ?? '';
-    displayedTagCheckedAt = Date.now();
-  }
-  return body;
+  return { value: body, tag: response.headers?.get('ETag') ?? '' };
 }
 async function getGit<T>(url: string): Promise<T> {
   const cached = gitCache.get(url);
@@ -370,6 +454,10 @@ function showPaste(): void {
   refreshPastedPreview = pasteEditor.refresh;
 }
 function showError(error: unknown, path: string): void {
+  displayedHTML = '';
+  displayedTag = '';
+  content.dataset.kind = 'error';
+  if (activePane.current() === 'left') readingFocus.close();
   const code = error instanceof RequestError ? error.code : 'network';
   const comparison = (selectedMode() === 'changes' || selectedMode() === 'diff') && Boolean(selectedBase());
   const errorKey = JSON.stringify([path, code, error instanceof Error ? error.message : '']);
@@ -416,15 +504,17 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
     void tabTitle.reload();
   }
   const path = selected(); const source = sourceMode; const mode = selectedMode(); const commitID = new URL(location.href).searchParams.get('commit') ?? ''; const base = selectedBase(); const knownHistoryHead = changesView.historyPage?.head; const preserveTabFocus = keepTabFocus; keepTabFocus = false;
-  if (mode === 'changes' || mode === 'diff') rememberedBase = base;
+  const reviewing = isReviewing();
+  const comparing = mode === 'changes' || reviewing;
+  if (comparing) rememberedBase = base;
   void refreshRight();
   showSidebar(sidebarPanel);
   syncComparisonControls();
-  if (path !== displayedPath || mode !== displayedMode) displayedTag = '';
+  if (path !== displayedPath || mode !== displayedMode || reviewing !== displayedReviewing) displayedTag = '';
   if (foreground) { beginLoading(); }
   const treePromise = refreshDirectories(mode === 'changes' || mode === 'paste' || mode === 'history' ? '' : selectedFile(), current);
   const fetchFileChanges = !foreground || liveMode !== 'watch' || gitChangesDirty || rememberedBase !== lastGitChangesBase || !changesView.currentChanges;
-  const gitPromise = mode === 'changes' || mode === 'diff'
+  const gitPromise = comparing
     ? (gitChangesDirty = false, lastGitChangesBase = base, getGit<ChangesReply>(`/api/git/changes${base ? `?base=${encodeURIComponent(base)}` : ''}`))
     : ['file', 'file-history', 'blame'].includes(mode) && fetchFileChanges
       ? (gitChangesDirty = false, lastGitChangesBase = rememberedBase, getGit<ChangesReply>(`/api/git/changes${rememberedBase ? `?base=${encodeURIComponent(rememberedBase)}` : ''}`).catch(() => undefined))
@@ -433,22 +523,61 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
   const commitPromise = mode === 'history' && commitID ? changesView.getCommit(commitID, knownHistoryHead) : Promise.resolve(undefined);
   const historicalDiffPromise = mode === 'history' && commitID && path ? changesView.getHistoricalDiff(commitID, path, knownHistoryHead) : Promise.resolve(undefined);
   const filePromise = mode === 'diff' ? getGit<DiffReply>(`/api/git/diff?path=${encodeURIComponent(path)}${base ? `&base=${encodeURIComponent(base)}` : ''}`).then((value) => ({ value }), (error: unknown) => ({ error }))
-    : mode === 'file' && path ? getFile(path, source, current).then((value) => ({ value }), (error: unknown) => ({ error })) : Promise.resolve(null);
+    : mode === 'file' && path ? getFile(path, source).catch((error: unknown) => ({ error })) : Promise.resolve(null);
+  const revisionPromise = mode === 'review-base' ? gitPromise.then(async (reply) => {
+    const commit = reply?.commit || reply?.base;
+    if (!commit || reply?.changes.find((change) => change.path === path)?.status === 'added') return undefined;
+    const markdown = /\.(md|markdown)$/i.test(path);
+    return getGit<FileRevision>(`/api/git/file-at?id=${encodeURIComponent(commit)}&path=${encodeURIComponent(path)}${markdown && !source ? '&preview=1' : ''}`);
+  }) : Promise.resolve(undefined);
   try {
-    const [, fileReply, changesReply, firstHistory, commitReply, historyDiffReply] = await Promise.all([treePromise, filePromise, gitPromise, historyPromise, commitPromise, historicalDiffPromise]);
+    const [, fileReply, changesReply, firstHistory, commitReply, historyDiffReply, revision] = await Promise.all([treePromise, filePromise, gitPromise, historyPromise, commitPromise, historicalDiffPromise, revisionPromise]);
     if (current !== refresh.revision || path !== selected() || mode !== selectedMode() || commitID !== (new URL(location.href).searchParams.get('commit') ?? '') || base !== selectedBase()) { refresh.retry(); return; }
-    if ((mode === 'changes' || mode === 'diff') && changesReply?.base && changesReply.base !== base) {
+    if (comparing && changesReply?.base && changesReply.base !== base) {
       const canonical = new URL(location.href); canonical.searchParams.set('base', changesReply.base);
       history.replaceState(history.state, '', canonical); rememberedBase = changesReply.base; syncComparisonControls();
     }
     if (mode === 'file' && !path && view.firstReadme()) { history.replaceState({ scroll: 0 }, '', fileURL(view.firstReadme()!)); refresh.retry(foreground, true); return; }
-    const pathChanged = path !== displayedPath || mode !== displayedMode;
+    const pathChanged = path !== displayedPath || mode !== displayedMode || reviewing !== displayedReviewing;
     if (mode !== 'paste' && pasteEditor) { pasteEditor.dispose(); pasteEditor = undefined; refreshPastedPreview = undefined; }
-    if (pathChanged) { main.scrollTop = history.state?.scroll ?? 0; displayedHTML = ''; view.pruneInactive(); }
-    displayedPath = path; displayedMode = mode;
+    if (pathChanged) { displayedHTML = ''; view.pruneInactive(); }
+    displayedPath = path; displayedMode = mode; displayedReviewing = reviewing;
     if (path && mode !== 'history') lastFilePath = path;
     if (changesReply) changesView.acceptChanges(changesReply);
     if (firstHistory && changesView.mergeHistory(firstHistory, knownHistoryHead)) { refresh.retry(false, true); return; }
+    const restoreViewScroll = (): void => {
+      if (pathChanged) main.scrollTop = history.state?.scroll ?? 0;
+    };
+    if (mode === 'review-base') {
+      const markdown = revision?.kind === 'text' && /\.(md|markdown)$/i.test(path);
+      const key = JSON.stringify([revision?.id, revision?.kind, source]);
+      if (displayedHTML !== key) {
+        content.dataset.kind = markdown && !source ? 'markdown' : 'code';
+        if (revision?.kind === 'text') {
+          content.innerHTML = revision.html;
+          decorateContent();
+        } else {
+          const message = document.createElement('p');
+          message.className = 'hint';
+          message.textContent = revision?.kind === 'binary' ? 'Preview unavailable for this binary file.' : 'This file does not exist at the comparison base.';
+          content.replaceChildren(message);
+        }
+        displayedHTML = key;
+        displayedSource = source;
+        updateOutline();
+        showTitle(path, markdown ? 'markdown' : 'code', false, false);
+        void drawMermaid(content, () => selectedMode() === 'review-base' && displayedHTML === key && !sourceMode);
+        void drawMath(content, () => selectedMode() === 'review-base' && displayedHTML === key && !sourceMode);
+      }
+      restoreViewScroll();
+      if (pathChanged || pendingMarkdownJump || pendingLineJump) {
+        if (!highlightCodeLines(true)) leftMarkdownAnchor(location.hash)?.scrollIntoView();
+        pendingLineJump = pendingMarkdownJump = false;
+      }
+      status(liveMessage, 'ok');
+      return;
+    }
+    restoreViewScroll();
     if (mode === 'history') {
       if (changesView.renderHistory(commitID, path, commitReply, historyDiffReply, pathChanged)) { refresh.retry(false, true); return; }
       status(liveMessage, 'ok'); return;
@@ -457,8 +586,10 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
       outline.hidden = true;
       if (pathChanged || content.dataset.kind !== 'file-git') showTitle(path, mode === 'blame' ? 'Blame' : 'History');
       await leftFileGit.refresh(path);
-      if (pathChanged && activePane.current() === 'left' && keyboardTreePath !== path) view.reveal(path);
-      if (pathChanged && !preserveTabFocus && keyboardTreePath !== path) activePane.withoutActivation(() => title.focus({ preventScroll: true }));
+      if (pathChanged && !reviewing && activePane.current() === 'left' && keyboardTreePath !== path) view.reveal(path);
+      if (pathChanged && !preserveTabFocus && keyboardTreePath !== path && !filesPanel.querySelector('form:focus-within')) {
+        activePane.withoutActivation(() => title.focus({ preventScroll: true }));
+      }
       status(liveMessage, 'ok'); return;
     }
     leftFileGit.invalidate();
@@ -472,7 +603,7 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
     if (!path) { if (pathChanged) showTitle(''); showEmpty(); status(liveMessage, 'ok'); return; }
     if (fileReply && 'error' in fileReply) {
       if (fileReply.error instanceof RequestError && fileReply.error.code === 'network') throw fileReply.error;
-      showError(fileReply.error, path); displayedHTML = ''; displayedTag = ''; status(liveMessage, 'ok'); return;
+      showError(fileReply.error, path); status(liveMessage, 'ok'); return;
     }
     if (mode === 'diff' && fileReply && 'value' in fileReply) {
       const diff = fileReply.value as DiffReply;
@@ -480,6 +611,7 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
       if (displayedHTML !== displayKey) {
         content.dataset.kind = 'diff'; renderDiff(content, diff); displayedHTML = displayKey;
         outline.hidden = true; showTitle(path, 'diff');
+        restoreViewScroll();
       }
       status(liveMessage, 'ok'); return;
     }
@@ -514,21 +646,28 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
           title.classList.add('updated'); const note = document.createElement('span'); note.className = 'update-note'; note.textContent = 'Updated'; title.querySelector('.title-actions')?.prepend(note);
           clearTimeout(updatedTimer); updatedTimer = setTimeout(() => { title.classList.remove('updated'); note.remove(); }, 3500);
         }
-        if (!pathChanged && oldScroll > 0) main.scrollTop = oldScroll;
+        if (pathChanged) restoreViewScroll();
+        else if (oldScroll > 0) main.scrollTop = oldScroll;
         void drawMermaid(content, () => path === selected() && source === sourceMode);
         void drawMath(content, () => selectedMode() === 'file' && path === selected() && !sourceMode);
       }
+      // Only revalidate a document that made it through the entire refresh.
+      displayedTag = 'tag' in fileReply ? fileReply.tag ?? '' : '';
+      displayedTagCheckedAt = Date.now();
+      if (pathChanged) recentFiles.record(path);
       if (!jumpForFileFragment() && pathChanged && location.hash && file.type !== 'html') {
         try { document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView(); } catch { /* Invalid fragment. */ }
       }
       pendingLineJump = false;
-      if (pathChanged && activePane.current() === 'left' && keyboardTreePath !== path) view.reveal(path);
-      if (pathChanged && !preserveTabFocus && keyboardTreePath !== path) activePane.withoutActivation(() => title.focus({ preventScroll: true }));
+      if (pathChanged && !reviewing && activePane.current() === 'left' && keyboardTreePath !== path) view.reveal(path);
+      if (pathChanged && !preserveTabFocus && keyboardTreePath !== path && !filesPanel.querySelector('form:focus-within')) {
+        activePane.withoutActivation(() => title.focus({ preventScroll: true }));
+      }
     }
     status(liveMessage, 'ok');
   } catch (error) {
     if (current !== refresh.revision) { refresh.retry(); return; }
-    if ((mode === 'changes' || mode === 'diff') && base !== (changesView.currentChanges?.base ?? '')) changesView.failComparison();
+    if (comparing && base !== (changesView.currentChanges?.base ?? '')) changesView.failComparison();
     if (foreground || path !== displayedPath || mode !== displayedMode || !(error instanceof RequestError && error.code === 'network')) showError(error, path);
     status('Refresh failed. Please try again.', 'error');
   } finally { if (foreground) { endLoading(); } }
@@ -555,8 +694,9 @@ function selectSidebarTab(mode: 'file' | 'changes' | 'history'): void {
   const target = mode === 'file' ? lastFilePath ? fileURL(lastFilePath) : '/' : mode === 'changes' ? comparisonURL(rememberedBase) : historyURL();
   keepTabFocus = new URL(target, location.href).href !== location.href;
   sidebarPanel = mode; showSidebar(mode);
+  if (mode === 'file') setSearchMode('files');
   navigate(target);
-  if (window.innerWidth <= 700) sidebar.classList.add('open');
+  sidebarControls.open();
   (mode === 'file' ? filesTab : mode === 'changes' ? changesTab : historyTab).focus();
 }
 filesTab.addEventListener('click', () => selectSidebarTab('file'));
@@ -576,8 +716,59 @@ const headerMenu = bindDropdownMenu({
   menu: headerExtras,
   isOpen: () => headerExtras.classList.contains('open'),
   setOpen: (open) => { headerExtras.classList.toggle('open', open); },
+  allowOutsideDismiss: () => !document.querySelector('dialog[open]'),
   signal: headerMenuLifetime.signal,
 });
+function openSettings(): void {
+  readingFocus.close();
+  headerMenu.open();
+}
+function toggleSidebar(): void {
+  readingFocus.close();
+  sidebarControls.toggle();
+}
+function openTheme(): void {
+  openSettings();
+  document.querySelector<HTMLButtonElement>('#theme-toggle')!.click();
+}
+function openServerInfo(): void {
+  openSettings();
+  serverInfo.open();
+}
+function openShortcutHelp(): void {
+  openSettings();
+  shortcutHelp.open();
+}
+const showCommands = createCommandPalette(() => [
+  { label: 'Search file names', run: () => focusSearch('files'), shortcut: shortcutText('search') },
+  { label: 'Search file contents', run: () => focusSearch('contents'), shortcut: shortcutText('contentSearch') },
+  { label: 'Open Paste Markdown', run: () => pasteToggle.click(), shortcut: shortcutText('pasteMode') },
+  { label: 'Choose a theme', run: openTheme, shortcut: shortcutText('themeMenu') },
+  { label: 'Change Markdown content width', run: () => { openSettings(); contentWidth.preference.querySelector('select')!.focus(); } },
+  { label: 'Set browser tab title', run: () => { openSettings(); tabTitleButton.click(); } },
+  { label: 'Show server info', run: openServerInfo, shortcut: shortcutText('serverInfo') },
+  { label: 'Show keyboard shortcuts', run: openShortcutHelp, shortcut: shortcutText('help') },
+  { label: 'Toggle file list', run: toggleSidebar, shortcut: shortcutText('sidebar') },
+  { label: 'Refresh now', run: manualRefresh },
+  { label: readingFocus.active() ? 'Exit focus mode' : 'Focus on Markdown', run: readingFocus.toggle, shortcut: shortcutText('readingFocus'),
+    available: () => readingFocus.active() || readingFocus.available() },
+  { label: 'Toggle Markdown Preview or Source', run: () => { readingFocus.close(); previewSwitch()?.click(); }, available: () => Boolean(previewSwitch()) },
+  { label: 'Print Markdown / Save as PDF', run: () => printView.open(printFile(selected()), headerMore),
+    available: () => activePane.current() === 'left' && selectedMode() === 'file' && content.dataset.kind === 'markdown' },
+]);
+function openCommands(): void {
+  headerMenu.close(true);
+  showCommands();
+}
+function previewSwitch(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(
+    activePane.current() === 'right'
+      ? '#right-views:not([hidden]) button[aria-pressed="false"]'
+      : '#file-title .source-views button[aria-pressed="false"]',
+  );
+}
+commandsToggle.addEventListener('click', openCommands);
+contentWidth.preference.addEventListener('change', () => headerMenu.close(true));
 pasteToggle.addEventListener('click', () => { headerMenu.close(false); navigate('/?view=paste'); });
 function onContentClick(event: MouseEvent, pane: 'left' | 'right'): void {
   if (event.defaultPrevented) return;
@@ -629,42 +820,49 @@ function onContentClick(event: MouseEvent, pane: 'left' | 'right'): void {
   if (classifyInAppLink(link) !== 'navigate') return;
   event.preventDefault();
   const nextPath = new URL(link.href).searchParams.get('path');
-  if (pane === 'right' && nextPath) openRight(nextPath); else navigate(link.href);
+  if (pane === 'right' && nextPath) { readingFocus.close(); openRight(nextPath); } else navigate(link.href);
 }
 content.addEventListener('click', (event) => onContentClick(event, 'left'));
 rightContent.addEventListener('click', (event) => onContentClick(event, 'right'));
-window.addEventListener('popstate', () => { keyboardTreePath = ''; rightController.restoreScroll(); pasteVersion++; sidebarPanel = sidebarPanelForMode(selectedMode()); sourceMode = new URL(location.href).searchParams.get('source') === '1'; restoreMarkdownAnchorScroll(); requestRefresh(); void syncSelectedFile(); });
+window.addEventListener('popstate', () => { readingFocus.close(); keyboardTreePath = ''; rightController.restoreScroll(); pasteVersion++; sidebarPanel = sidebarPanelForMode(selectedMode()); sourceMode = new URL(location.href).searchParams.get('source') === '1'; restoreMarkdownAnchorScroll(); requestRefresh(); void syncSelectedFile(); });
 window.addEventListener('hashchange', () => { if (!highlightCodeLines(true)) leftMarkdownAnchor(location.hash)?.scrollIntoView(); });
 const disposeGlobalShortcuts = registerGlobalShortcuts({
-  main, rightPane, sidebar, outline, search, drawerToggle, sidebarToggle, pasteToggle, headerMore, headerExtras,
+  main, rightPane, outline, pasteToggle, sidebarControls: { ...sidebarControls, toggle: toggleSidebar }, openTheme, openCommands,
+  toggleReadingFocus: readingFocus.toggle, closeReadingFocus: readingFocus.close,
   activePane: () => activePane.current(),
   selected, selectedMode, selectedBase,
   onlyUnreviewed: () => changesView.onlyUnreviewed,
   diffNeighbor, markReviewedAndNext, navigate,
-  showFilesSidebar: () => { sidebarPanel = 'file'; showSidebar('file'); },
+  focusSearch,
   cycleContentWidth: () => contentWidth.cycle(),
-  openServerInfo: () => serverInfo.open(),
-  openShortcutHelp: () => shortcutHelp.open(),
+  openServerInfo, openShortcutHelp,
   closeOverlays: () => { diagramOverlay.close(); tableOverlay.close(); shortcutHelp.close(); },
 });
 reload.addEventListener('click', manualRefresh);
-drawerToggle.addEventListener('click', () => { const open = sidebar.classList.toggle('open'); drawerToggle.title = `${open ? 'Close' : 'Open'} file list (${shortcutText('sidebar')})`; drawerToggle.setAttribute('aria-label', `${open ? 'Close' : 'Open'} file list`); });
-sidebarToggle.addEventListener('click', () => { const collapsed = sidebar.classList.toggle('collapsed'); sidebarToggle.setAttribute('aria-expanded', String(!collapsed)); sidebarToggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar'); sidebarToggle.title = `${collapsed ? 'Expand' : 'Collapse'} sidebar (${shortcutText('sidebar')})`; });
 const resize = document.querySelector<HTMLElement>('#sidebar-resize')!;
+function resizeSidebar(width: number): void {
+  sidebarWidth = Math.max(200, Math.min(480, width));
+  document.documentElement.style.setProperty('--sidebar-width', `${sidebarWidth}px`);
+  try { localStorage.setItem('markport-sidebar-width', String(sidebarWidth)); } catch { /* Keep this tab's width. */ }
+}
 resize.addEventListener('pointerdown', (event) => { resize.setPointerCapture(event.pointerId); resize.classList.add('dragging'); });
-resize.addEventListener('pointermove', (event) => { if (!resize.hasPointerCapture(event.pointerId)) return; const width = Math.max(200, Math.min(480, event.clientX)); document.documentElement.style.setProperty('--sidebar-width', `${width}px`); localStorage.setItem('markport-sidebar-width', String(width)); });
+resize.addEventListener('pointermove', (event) => { if (resize.hasPointerCapture(event.pointerId)) resizeSidebar(event.clientX); });
 resize.addEventListener('pointerup', () => resize.classList.remove('dragging'));
 resize.addEventListener('pointercancel', () => resize.classList.remove('dragging'));
-resize.addEventListener('keydown', (event) => { if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return; const width = Math.max(200, Math.min(480, Number(localStorage.getItem('markport-sidebar-width') ?? 280) + (event.key === 'ArrowRight' ? 10 : -10))); document.documentElement.style.setProperty('--sidebar-width', `${width}px`); localStorage.setItem('markport-sidebar-width', String(width)); });
+resize.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+  event.preventDefault();
+  resizeSidebar(sidebarWidth + (event.key === 'ArrowRight' ? 10 : -10));
+});
 initTheme(document.querySelector<HTMLButtonElement>('#theme-toggle')!, () => {
   updateBrand();
   const mode = selectedMode(); const path = selected(); const right = rightSelected();
   const updateOverlay = (): void => diagramOverlay.refresh();
   void drawMermaid(content, () => mode === selectedMode() && path === selected(), updateOverlay);
   void drawMermaid(rightContent, () => right === rightSelected(), updateOverlay);
-});
+}, () => headerMenu.close(true));
 updateBrand();
 status(liveMessage, 'ok');
 requestRefresh();
 availability.start();
-window.addEventListener('pagehide', () => { disposeGlobalShortcuts(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); tabTitle.dispose(); availability.dispose(); serverInfo.dispose(); });
+window.addEventListener('pagehide', () => { disposeGlobalShortcuts(); sidebarControls.dispose(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); recentFiles.dispose(); tabTitle.dispose(); availability.dispose(); serverInfo.dispose(); });

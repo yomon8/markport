@@ -118,9 +118,11 @@ Click a folder in the file's breadcrumb path to reveal it in the sidebar, use **
 
 To link to a fixed location in Markdown, put `<a id="recovery"></a>` on its own line and link to it with `[Jump to recovery](#recovery)`. IDs are case-sensitive and can contain letters, marks, numbers, and `-`, `_`, `.`, or `:`. The tag must be empty and have no other attributes. Raw HTML remains disabled in Markdown previews except for these anchors and line breaks in table cells. In the main pane, links from other Markdown files and direct URLs with the fragment also work. In the right pane and Paste Markdown, these links jump within the same preview. Explicit anchors are not supported in print or PDF output.
 
-**Search files** matches file names and paths, including files inside closed folders. Git-ignored files remain searchable but rank below other matches. Append a positive line number, such as `path/to/file.md:123`, to jump to that line. Markdown and HTML line targets open in **Source** view.
+Select **File names** to search file names and paths, including files inside closed folders. Git-ignored files remain searchable but rank below other matches. Append a positive line number, such as `path/to/file.md:123`, to jump to that line. Markdown and HTML line targets open in **Source** view.
 
-Open **Search contents**, enter **Text to find**, and optionally set **Folder** to a path relative to the browsing directory (leave it empty to search everything). Results show matching lines with context; click one to open that line. Use **Cancel** to stop a search. If a search limit is reached, the message names the limit and notes that results are partial.
+Select **Contents** to search file text. Enter **Text to find**. Use **Filters** to set a folder relative to the browsing directory, include or exclude file patterns, or include Git-ignored files. Results are grouped by file and show each matching line with context. Opening a match keeps your place in the results. Use **Cancel** to stop a search. When a search hits a limit, the message names the limit and marks the results as partial.
+
+Focus the empty file name search to see up to ten recently opened files from this browsing folder. The list is stored in your browser. Choose **Clear** to erase it. Turning off **App settings → Remember recent files** clears this folder’s history and stops recording new entries.
 
 Use **Aa** to match case, **ab** to match whole words (including Unicode letters and digits), and **`.*`** for single-line regular expressions using Go's RE2 syntax. Invalid expressions show an error beside the search results. **Files to include** and **Files to exclude** accept up to 20 comma-separated patterns each, such as `*.md, docs/**`; patterns without `/` match file names, and `**` matches zero or more directories. Exclusions take priority. These options are saved in this browser.
 
@@ -128,11 +130,15 @@ Content search skips Git-ignored files by default and reports how many were skip
 
 ### Split view
 
-Use the arrow beside a file in the sidebar or a search result to open it on the right. Each pane scrolls and refreshes independently. Click a pane or focus a control inside it to select it as the file destination; its title shows **Active**. Files and file/content search results open in the selected pane. **Open on right** always opens on the right. Use **Swap panes** to exchange the files, **Show this file only** to keep only the right file, or **Close split view** to return to the left file. Drag the divider to resize the panes, or focus it and use the left/right arrow keys. Double-click it to restore equal widths. The ratio is saved in this browser. On narrow screens the panes stack vertically.
+Use the arrow beside a file in the sidebar or a search result to open it on the right. Each pane scrolls and refreshes independently. Click a pane or focus a control inside it to select it as the file destination; its title shows **Active**. Files and file/content search results open in the selected pane. **Open on right** always opens on the right. Use **Swap panes** to exchange the files, **Show this file only** to keep only the right file, or **Close split view** to return to the left file. Drag the divider to resize the panes, or focus it and use the left/right arrow keys. Double-click it to restore equal widths. The ratio is saved in this browser. On narrow screens the panes stack vertically. When a pane is narrow, use its **File actions** menu for History, Blame, and other auxiliary actions.
+
+### Focus mode
+
+Press `F` or choose **Focus mode** in the Markdown file actions menu to focus on the active preview. Open **Contents** when you need the outline. Press Escape or choose **Exit focus mode** to restore the layout and your previous reading position. The selected content width also applies in focus mode.
 
 ### Markdown content width
 
-Use the **Content width** icon in a Markdown title bar to choose **Standard** (46em), **Wide** (64em), or **Full** (the available pane width, the default). Existing saved choices are retained. Press `Shift+W` to cycle Full → Standard → Wide → Full while the width control is visible, outside text entry, dialogs, and menus. The choice is saved in this browser per host and port and applies to both split panes and the Rendered/Split previews in **Paste Markdown**. The width control is hidden on screens 700px wide or narrower; your saved choice is retained. Paste's text editor width is a separate setting.
+Choose **App settings → Content width** or use the width icon in a Markdown title bar to select **Standard** (46em), **Wide** (64em), or **Full** (the available pane width, the default). Existing saved choices are retained. Press `Shift+W` to cycle Full → Standard → Wide → Full while the width control is visible, outside text entry, dialogs, and menus. The choice is saved in this browser per host and port and applies to both split panes and the Rendered/Split previews in **Paste Markdown**. The title-bar width icon is hidden in narrow panes; the setting is still available in **App settings**. Paste's text editor width is a separate setting.
 
 Tables, code blocks, and Mermaid diagrams stay within the same column as the text. Use **Full** to give them the available pane width. Overflow scrolls inside the block, and the wrapping and Expand controls remain available. Source views and print layouts keep their existing widths.
 
@@ -191,6 +197,8 @@ Git views require Git and a browsing directory inside a Git repository. If you b
 
 **Changes** compares working files with HEAD by default, including staged, unstaged, and untracked changes. To use another base, pick a recent commit in **Compare with current from** or enter a full or abbreviated commit ID, then click **Compare**; you can also choose **Compare with current** from **History**. The commit must be reachable from HEAD, and abbreviated IDs must be unambiguous and at least seven hexadecimal characters. **Use HEAD** restores the default.
 
+Use **Diff**, **Current**, and **Base** to switch between the patch and both full versions with the Changes list still visible. For Markdown, choose **Preview** or **Source** in the full-file views. Added files have no Base version, and deleted files have no Current version. **Base** displays text files from the comparison commit and indicates when the file is binary. Relative images and links to other files in the Markdown preview refer to the current working directory. **Swap panes** is unavailable while viewing **Base**.
+
 The Changes overview shows file counts, added and deleted lines, and review progress. Use **Folder tree** to group changes by directory and **Unreviewed only** to focus on remaining files. **Mark reviewed** records the current revision of a file; a later change makes it unreviewed again. Marks are saved in this browser per browsing root and comparison base. In **Diff** view, use **Previous**, **Next**, or **Review and next** (or `p`, `n`, `r`) to move through the review.
 
 The main list, sidebar, and Diff heading use Lazygit-style two-character status codes: the left column describes staged changes (green), and the right column describes unstaged changes (red). For example, `M ` is a staged modification, ` M` is an unstaged modification, `MM` contains both, `A ` is a staged addition, `AM` is an addition edited after staging, `D ` / ` D` are staged / unstaged deletions, `??` is untracked, and `UU`, `AU`, or `DU` indicate conflicts. Status is always relative to the current HEAD, index, and working tree, including during older-commit comparisons; committed differences alone have blank status columns. Hover or use a screen reader for the status explanation and comparison change type. If Git returns multiple statuses for one path, each pair appears on the same row. Files whose staged and unstaged changes cancel out remain listed, with zero net lines and an explanation in Diff. Changes to file contents, executable permissions, or staging status invalidate review marks.
@@ -203,7 +211,7 @@ For an individual file, use **File / Diff / History / Blame** above the content.
 
 ### Server info
 
-Click **Server info** (ⓘ) in the header or press `Ctrl+I` to see the browsing folder's absolute path (with symbolic links resolved), the working directory at startup, the Markport version, the connection URL, and the process ID (PID).
+Open **App settings → Server info** or press `Ctrl+I` to see the browsing folder's absolute path (with symbolic links resolved), the working directory at startup, the Markport version, the connection URL, and the process ID (PID).
 
 **Running Markport servers** lists servers started by the same OS user on this host, with their folders, URLs, versions, PIDs, and Git branches when available. For a detached HEAD, it shows the short commit ID. The current server is listed first and marked **Current**. Click a folder link, or select it with `↑` / `↓` and press `Enter`, to open that server in the same tab. **Filter by directory, branch, or PID** is focused when the dialog opens. Type any part of a directory path, branch name, detached HEAD commit ID, or PID to filter the list. Matching is case-insensitive. While typing, use `↑` / `↓` to select a candidate and `Enter` to open it. **Refresh** updates the list while keeping the filter; closing and reopening clears it.
 
@@ -238,7 +246,7 @@ Development builds can manage other servers with `--manage-servers`, but only su
 
 ### Color themes
 
-Choose **Theme** in the header (under **App settings** on mobile):
+Choose **App settings → Theme**.
 
 | Theme | Look |
 | --- | --- |
@@ -266,15 +274,20 @@ Set a fixed tab title at startup:
 markport ./notes --title "Work notes"
 ```
 
-You can also set **Title** in the header (under **App settings** on mobile). A title saved in the browser overrides `--title`, stays fixed while you switch files, and is saved per browsing folder and host/port. Changes apply to other open tabs using the same setting and survive reloads and server restarts. Use **Reset** or save an empty value to fall back to the startup title; with neither set, the tab shows the current file or screen name.
+You can also set **App settings → Browser tab title**. A title saved in the browser overrides `--title`, stays fixed while you switch files, and is saved per browsing folder and host/port. Changes apply to other open tabs using the same setting and survive reloads and server restarts. Use **Reset** or save an empty value to fall back to the startup title; with neither set, the tab shows the current file or screen name.
 
 ### Keyboard shortcuts
 
-Press `?` or the help button in the header to see shortcuts in Markport. On macOS, use `⌘` instead of `Ctrl`.
+Open **App settings → Commands** to find and run actions by name. Use the arrow keys to select a command and Enter to run it.
+
+Press `?` or choose **App settings → Keyboard shortcuts** to see shortcuts in Markport. On macOS, use `⌘` instead of `Ctrl`.
 
 | Keys | Action |
 | --- | --- |
-| `/` or `Ctrl+K` | Focus file search |
+| `/` or `Ctrl+K` | Focus file name search |
+| `Ctrl+Shift+F` | Focus content search |
+| `Ctrl+Shift+P` | Open the command palette |
+| `F` | Toggle focus mode for the active Markdown preview |
 | `Ctrl+B` | Toggle the file list |
 | `Ctrl+I` | Open Server info |
 | `Shift+M` | Open Paste Markdown |

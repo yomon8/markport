@@ -367,6 +367,34 @@ describe('lazy browsing and refresh', () => {
     document.querySelector<HTMLButtonElement>('.comparison-controls > button')!.click(); await flush();
     expect(document.querySelector('#changes-tree .change-path')?.textContent).toBe('a.md');
   });
+  it('revalidates the last displayed Current file when the concurrent Git refresh failed', async () => {
+    history.replaceState(null, '', '/?path=a.md&review=1');
+    let version = 'v1';
+    let gitOffline = false;
+    const validators: (string | undefined)[] = [];
+    stubFetch(async (url, init) => {
+      if (url === '/api/tree') return reply(page([entry('a.md')]));
+      if (url === '/api/git/changes') {
+        if (gitOffline) throw new Error('offline');
+        return reply({ available: true, rootId: 'repo', changes: [{ path: 'a.md', status: 'modified', revision: version }] });
+      }
+      const validator = (init?.headers as Record<string, string>)['If-None-Match'];
+      validators.push(validator);
+      if (validator === version) return reply(null, 304);
+      return reply({ path: 'a.md', type: 'markdown', html: `<h1>${version}</h1>` }, 200, version);
+    });
+    await import('../src/main'); await flush();
+    expect(document.querySelector('#content h1')?.textContent).toBe('v1');
+    version = 'v2';
+    gitOffline = true;
+    document.dispatchEvent(new Event('visibilitychange')); await flush();
+    expect(document.querySelector('#content h1')?.textContent).toBe('v1');
+    gitOffline = false;
+    document.dispatchEvent(new Event('visibilitychange')); await flush();
+    expect(validators).toEqual([undefined, 'v1', 'v1']);
+    expect(document.querySelector('#content h1')?.textContent).toBe('v2');
+  });
+
   it('revalidates the right pane without replacing its DOM on 304', async () => {
     history.replaceState(null, '', '/?path=a.md&right=b.md');
     let rightVersion = 1;
@@ -499,7 +527,7 @@ describe('lazy browsing and refresh', () => {
     patch = patch.replace('alert(1)', 'alert(2)');
     document.dispatchEvent(new Event('visibilitychange')); await flush();
     expect(document.querySelector('.diff-added .diff-code')?.textContent).toContain('alert(2)');
-    [...document.querySelectorAll<HTMLButtonElement>('.title-actions button')].find((button) => button.textContent === 'File')!.click(); await flush();
+    [...document.querySelectorAll<HTMLButtonElement>('.title-actions button')].find((button) => button.textContent === 'Current')!.click(); await flush();
     expect(document.querySelector('#content h1')?.textContent).toBe('Preview');
   });
 

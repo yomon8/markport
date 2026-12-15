@@ -1,3 +1,4 @@
+import { clickFileAction, openAppSettings } from './uiHelpers';
 import { test, expect, type Locator } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, rename, writeFile, unlink, rm } from 'node:fs/promises';
@@ -23,9 +24,7 @@ for (const mobile of [false, true]) {
     await page.keyboard.press('Control+k');
     const search = page.locator('#search'); await expect(search).toBeFocused();
     const folder = page.locator('#tree details[data-path="keyboard-tree"] > summary');
-    await search.press('Tab'); await expect(page.locator('#content-search > summary')).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(page.locator('#tree a[aria-current]')).toBeFocused();
+    await page.locator('#tree a[aria-current]').focus();
     await page.keyboard.press('Home');
     const count = await page.locator('#tree summary').count();
     for (let index = 0; index < count; index++) {
@@ -72,7 +71,7 @@ test('keyboard filename results persist and open in the active split pane', asyn
   await writeFile(join(directory, 'keyboard-search-b.md'), '# Search B\n');
   await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=sample.py`);
   await expect(page.locator('#right-content')).toContainText('first');
-  await page.locator('#right-copy').focus(); await page.keyboard.press('Control+k');
+  await page.locator('#right-title').getByRole('button', { name: 'File actions', exact: true }).focus(); await page.keyboard.press('Control+k');
   const search = page.locator('#search'); await search.fill('keyboard-search');
   const results = page.locator('#tree .search-results a'); await expect(results).toHaveCount(2);
   await search.press('ArrowUp'); await expect(results.last()).toBeFocused();
@@ -380,6 +379,7 @@ test('prints Markdown with Mermaid, math, images and paginated text without chan
     + ('Paragraph with searchable text.\n\n'.repeat(50)) + '## Document end\n\nFinal paragraph.\n';
   await writeFile(join(directory, 'print-document.md'), markdown);
   await page.goto(`http://127.0.0.1:${port}/?path=print-document.md`);
+  await openAppSettings(page);
   await page.getByRole('button', { name: /^Theme:/ }).click(); await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
   const open = page.locator('#file-title').getByRole('button', { name: 'Print / Save as PDF' });
   await open.click(); const dialog = page.getByRole('dialog', { name: 'Print view', exact: true });
@@ -422,8 +422,8 @@ test('prints each split pane from Source and exposes the action in the mobile fi
   await writeFile(join(directory, 'print-left.md'), '# Left snapshot\n'); await writeFile(join(directory, 'print-right.md'), '# Right snapshot\n');
   await page.goto(`http://127.0.0.1:${port}/?path=print-left.md&right=print-right.md&source=1`);
   await page.locator('#right-source').click();
-  for (const [selector, heading] of [['#file-title', 'Left snapshot'], ['#right-title', 'Right snapshot']]) {
-    await page.locator(selector).getByRole('button', { name: 'Print / Save as PDF' }).click();
+  for (const [selector, heading] of [['#file-title', 'Left snapshot'], ['#right-title', 'Right snapshot']] as const) {
+    await clickFileAction(page, selector, 'Print / Save as PDF');
     await expect(page.frameLocator('#print-view iframe').getByRole('heading', { name: heading })).toBeVisible();
     await expect(page.locator('#print-submit')).toBeEnabled(); await page.locator('#print-close').click();
   }
@@ -609,6 +609,7 @@ test('renders LaTeX in both panes, source, updates, themes, and mobile', async (
   await page.locator('#reload').click();
   for (const pane of ['#content', '#right-content']) await expect(page.locator(`${pane} [data-math-source]`).filter({ has: page.locator('math annotation', { hasText: '\\frac{3}{4}' }) })).toHaveCount(1);
   for (const theme of ['dark', 'light']) {
+    await openAppSettings(page);
     await page.locator('#theme-toggle').click();
     await page.getByRole('menuitemradio', { name: theme === 'dark' ? 'Dark' : 'Light', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
@@ -729,6 +730,7 @@ test('theme colors follow the selected theme and HTML keeps document colors', as
     return ['--mark-bg', '--mark-text', '--icon-image', '--icon-code', '--success-bg', '--success-text'].map((name) => css.getPropertyValue(name).trim());
   });
   const light = await colors();
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Theme: Light' }).click();
   await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
   const dark = await colors();
@@ -757,7 +759,7 @@ async function servingPID(port: number): Promise<number> {
 
 test('server info shows actual startup details and returns keyboard focus', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
-  const button = page.getByRole('button', { name: 'Server info', exact: true });
+  const button = page.locator('#server-info-toggle');
   const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
   await page.getByRole('searchbox', { name: 'Search files' }).focus();
   await page.keyboard.press('Control+i'); await expect(dialog).toBeHidden();
@@ -833,10 +835,12 @@ test('server info updates another server after a branch switch and shutdown', as
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL((url) => url.origin === `http://127.0.0.1:${otherPort}`);
     await expect(page.locator('#content h1')).toHaveText('Other server');
+    await openAppSettings(page);
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(dialog.locator('dd').first()).toHaveText(otherRoot);
     await expect(otherRow).toContainText(`Git feature/switched · PID ${otherPID} · Current`);
     await page.goBack();
+    await openAppSettings(page);
     await page.getByRole('button', { name: 'Server info', exact: true }).click();
     await expect(link).toBeVisible();
     await stopOther();
@@ -901,7 +905,8 @@ test('server info wraps long paths on desktop and mobile in both themes', async 
     for (const theme of ['light', 'dark']) {
       await page.addInitScript((value) => localStorage.setItem('markport-theme', value), theme);
       await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
-      const button = page.getByRole('button', { name: 'Server info', exact: true });
+      const button = page.locator('#server-info-toggle');
+      await openAppSettings(page);
       await expect(button).toBeVisible(); await button.click();
       const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
       await expect(dialog.locator('dd').first()).toHaveText(rootPath);
@@ -919,8 +924,9 @@ test('server info wraps long paths on desktop and mobile in both themes', async 
   await page.getByRole('button', { name: 'Refresh', exact: true }).click();
   await expect(page.locator('#connection')).toHaveAttribute('data-state', 'error');
   expect(await page.locator('header').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await expect(page.getByRole('button', { name: 'Server info', exact: true })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'App settings', exact: true })).toBeInViewport();
   await page.screenshot({ path: testInfo.outputPath('server-info-320-connection-error.png') });
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Server info', exact: true }).locator('dd').first()).toHaveText(rootPath);
 });
@@ -989,6 +995,7 @@ test('server info retries and distinguishes a replacement on the same port', asy
   await (await startup).finished();
   await expect(page.locator('#content h1').first()).toHaveText('Demo');
   failNext = true;
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Server info', exact: true });
   await expect(dialog).toContainText('Cannot load server info');
@@ -1003,6 +1010,7 @@ test('server info retries and distinguishes a replacement on the same port', asy
   await expect(page.getByText('A different Markport is responding on this port.')).toBeVisible();
   await accept.click();
   await expect(accept).toBeHidden();
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info', exact: true }).click();
   await expect(dialog.locator('dd').first()).toHaveText(await realpath(directory));
 });
@@ -1013,7 +1021,7 @@ test('header controls stay aligned and theme choices work by keyboard on mobile'
     for (const theme of ['light', 'dark']) {
       await page.addInitScript((value) => localStorage.setItem('markport-theme', value), theme);
       await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
-      const buttons = width <= 700 ? ['#drawer-toggle', '#header-more', '#server-info-toggle', '#reload'] : ['#sidebar-toggle', '#theme-toggle', '#paste-toggle', '#server-info-toggle', '#reload'];
+      const buttons = width <= 700 ? ['#drawer-toggle', '#header-more', '#paste-toggle', '#reload'] : ['#sidebar-toggle', '#header-more', '#paste-toggle', '#reload'];
       const positions = await page.locator(buttons.join(',')).evaluateAll((elements) => elements.map((element) => {
         const box = element.getBoundingClientRect(); return { top: box.top, height: box.height, right: box.right };
       }));
@@ -1025,6 +1033,7 @@ test('header controls stay aligned and theme choices work by keyboard on mobile'
     }
   }
   await page.getByRole('button', { name: 'App settings' }).click();
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Theme: Dark' }).click();
   await expect(page.getByRole('menuitemradio', { name: 'Dark', exact: true })).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Home');
@@ -1092,7 +1101,7 @@ test('downloads original files from both panes and the mobile menu', async ({ pa
     await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=sample.py`);
     await expect(page.locator('#right-content')).toContainText('print');
     const rightPromise = page.waitForEvent('download');
-    await page.locator('#right-title').getByRole('button', { name: 'Download' }).click();
+    await clickFileAction(page, '#right-title', 'Download');
     const right = await rightPromise;
     expect(right.suggestedFilename()).toBe('sample.py');
     expect((await readFile(await right.path())).toString()).toBe('print("first")\n');
@@ -1100,7 +1109,7 @@ test('downloads original files from both panes and the mobile menu', async ({ pa
     await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=download.bin`);
     await expect(page.locator('#right-content')).toContainText('Cannot display file');
     const rightBinaryPromise = page.waitForEvent('download');
-    await page.locator('#right-title').getByRole('button', { name: 'Download' }).click();
+    await clickFileAction(page, '#right-title', 'Download');
     expect(await readFile(await (await rightBinaryPromise).path())).toEqual(binary);
 
     await page.setViewportSize({ width: 390, height: 720 });
@@ -1142,7 +1151,7 @@ test('contents button follows the persistent outline and split view', async ({ p
   await page.setViewportSize({ width: 1400, height: 900 });
   await expect(contents).toBeHidden();
   await expect(page.locator('#outline')).toBeVisible();
-  await page.getByRole('button', { name: 'Open on right', exact: true }).click();
+  await clickFileAction(page, '#file-title', 'Open on right');
   await expect(contents).toBeVisible();
   await expect(page.locator('#outline')).toBeHidden();
   await contents.click();
@@ -1321,7 +1330,7 @@ test('keeps sidebar controls visible while file and change lists scroll', async 
 
     await page.getByRole('tab', { name: 'Changes' }).click();
     await expect(page.locator('#changes-tree .hint')).toContainText('not a Git repository');
-    if (width < 700) await page.getByRole('button', { name: 'Close file list' }).click();
+    if (width < 700) await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'true');
     await page.locator('#changes-tree').evaluate((tree) => {
       for (let i = 0; i < 80; i++) tree.appendChild(document.createElement('p')).textContent = `Change ${i}`;
       tree.scrollTop = tree.scrollHeight;
@@ -1344,7 +1353,7 @@ test('separates app settings from file actions on mobile', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Theme: Auto' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Paste Markdown' })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('button', { name: 'Paste Markdown' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Commands', exact: true })).toBeHidden();
   await expect(settings).toBeFocused();
   await fileActions.click();
   await expect(page.getByRole('menuitem', { name: 'Copy path' })).toBeVisible();
@@ -1490,30 +1499,31 @@ test('searches text within a folder and opens the matching source line', async (
   await writeFile(join(directory, 'outside.md'), 'auth needle outside');
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
   const contentSearch = page.locator('#content-search');
-  const toggle = contentSearch.locator('summary');
-  await expect(contentSearch).not.toHaveAttribute('open', '');
+  const toggle = page.locator('#search-mode-contents');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('#content-query')).toBeHidden();
   await toggle.click();
   await expect(page.locator('#content-query')).toBeVisible();
   await page.locator('#content-query').fill('auth needle');
+  await page.locator('.content-search-filters summary').click();
   await page.locator('#content-folder').fill('content-scope');
   await contentSearch.getByRole('button', { name: 'Search' }).click();
   await expect(page.locator('.content-search-status')).toContainText('2 matches');
   await expect(page.locator('.content-search-results a')).toHaveCount(2);
   await expect(page.locator('.content-search-results')).not.toContainText('outside.md');
-  await expect(page.locator('.content-search-results a', { hasText: 'code.py' })).toContainText('print("before")');
-  await toggle.click();
+  await expect(page.getByRole('link', { name: /code[.]py/ })).toContainText('print("before")');
+  await page.locator('#search-mode-files').click();
   await expect(page.locator('.content-search-results')).toBeHidden();
   await toggle.click();
   await expect(page.locator('#content-query')).toHaveValue('auth needle');
   await expect(page.locator('.content-search-results a')).toHaveCount(2);
-  await page.locator('.content-search-results a', { hasText: 'code.py' }).click();
+  await page.getByRole('link', { name: /code[.]py/ }).click();
   await expect(page).toHaveURL(/path=content-scope%2Fcode\.py#L2$/);
   await expect(page.locator('#L2')).toBeVisible();
   await expect(page.locator('#content .line.selected-code-line')).toHaveCount(1);
   const titleBox = (await page.locator('#file-title').boundingBox())!;
   expect((await page.locator('#L2').boundingBox())!.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-  await page.locator('.content-search-results a', { hasText: 'guide.md' }).click();
+  await page.getByRole('link', { name: /guide[.]md/ }).click();
   await expect(page).toHaveURL(/path=content-scope%2Fguide\.md&source=1#L4$/);
   await expect(page.locator('#file-title').getByRole('button', { name: 'Preview' })).toBeVisible();
   await expect(page.locator('#L4')).toBeVisible();
@@ -1526,7 +1536,7 @@ test('searches text within a folder and opens the matching source line', async (
 test('shows partial content results and cancels an active search', async ({ page }) => {
   await writeFile(join(directory, 'content-limit.md'), 'needle\n'.repeat(101));
   await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
-  await page.locator('#content-search summary').click();
+  await page.locator('#search-mode-contents').click();
   await page.locator('#content-query').fill('needle');
   await page.locator('#content-search').getByRole('button', { name: 'Search' }).click();
   await expect(page.locator('.content-search-status')).toContainText('Partial results: match limit reached.');
@@ -1608,17 +1618,19 @@ test('opens filename and content search line targets in the keyboard-selected pa
   await writeFile(join(directory, path), '# Search target\n\nactive search needle\n');
   await page.setViewportSize({ width: 1440, height: 900 }); await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=sample.py`);
   await expect(page.locator('#right-content')).toHaveAttribute('aria-busy', 'false');
-  await page.locator('#right-copy').focus(); await page.keyboard.press('/');
+  await page.locator('#right-title').getByRole('button', { name: 'File actions', exact: true }).focus(); await page.keyboard.press('/');
   const search = page.locator('#search'); await expect(search).toBeFocused(); await search.fill(`${path}:3`);
   await expect(page.locator('#tree .search-results a')).toHaveCount(1); await page.keyboard.press('Enter');
   await expect(page.locator('#right-source')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#right-content .line.selected-code-line')).toHaveCount(1); await expect(page.locator('#content h1')).toHaveText('Demo');
   expect(new URL(page.url()).searchParams.get('right')).toBe(path);
-  const searchContents = page.locator('#content-search'); await searchContents.locator('summary').click();
+  const searchContents = page.locator('#content-search'); await page.locator('#search-mode-contents').click();
+  await page.locator('.content-search-filters summary').click();
   await page.locator('#content-query').fill('active search needle'); await page.locator('#content-folder').fill('docs');
   await searchContents.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.locator('.content-search-results a')).toHaveCount(1); await page.locator('.content-search-results a').click();
   await expect(page.locator('#right-content .line.selected-code-line')).toHaveCount(1); await expect(page.locator('#content h1')).toHaveText('Demo');
+  await page.locator('#search-mode-files').click();
   await search.fill(''); await expect(page.locator('#tree a[aria-current]')).toHaveAttribute('href', `/?path=${encodeURIComponent(path)}`);
   for (const folder of ['docs', 'docs/active-deep', 'docs/active-deep/nested']) await expect(page.locator(`#tree details[data-path="${folder}"]`)).toHaveAttribute('open', '');
 });
@@ -1671,7 +1683,7 @@ test('resizes file panes, restores their ratio and keeps mobile stacking', async
   const ratio = await handle.getAttribute('aria-valuenow');
   await page.reload(); await expect(handle).toHaveAttribute('aria-valuenow', ratio!);
   await page.locator('#sidebar-toggle').click(); await expect(handle).toHaveAttribute('aria-valuenow', ratio!);
-  await page.getByRole('button', { name: 'Swap panes' }).click();
+  await clickFileAction(page, '#right-title', 'Swap panes');
   await expect(page.locator('#file-title .breadcrumbs strong')).toHaveText('sample.py');
   await expect(page.locator('#content')).toHaveAttribute('aria-busy', 'false');
   await expect(page.locator('#right-path strong')).toHaveText('README.md');
@@ -1780,14 +1792,14 @@ test('split pane titles, controls, and navigation keep file context', async ({ p
   await expect(page.locator('#right-outline')).toBeVisible();
   await page.locator('#right-pane').evaluate((pane) => { pane.scrollTop = 350; });
   await page.locator('#main').evaluate((pane) => { pane.scrollTop = 250; });
-  await page.getByRole('button', { name: 'Swap panes' }).click();
+  await clickFileAction(page, '#right-title', 'Swap panes');
   await expect(page.locator('#content h1')).toHaveText('Right');
   await expect(page.locator('#right-content h1')).toHaveText('Left');
   expect(new URL(page.url()).searchParams.get('path')).toBe('docs/split-right.md');
   expect(new URL(page.url()).searchParams.get('right')).toBe('docs/split-left.md');
   expect(await page.locator('#main').evaluate((pane) => pane.scrollTop)).toBeGreaterThan(0);
   expect(await page.locator('#right-pane').evaluate((pane) => pane.scrollTop)).toBeGreaterThan(0);
-  await page.getByRole('button', { name: 'Show this file only' }).click();
+  await clickFileAction(page, '#right-title', 'Show this file only');
   await expect(page.locator('#right-pane')).toBeHidden();
   await expect(page.locator('#content h1')).toHaveText('Left');
   expect(new URL(page.url()).searchParams.get('right')).toBeNull();
@@ -2029,7 +2041,7 @@ test('enables interactive HTML in the right pane', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=docs%2Finteractive.html`);
   const frame = page.frameLocator('#right-content .html-preview');
   await expect(frame.locator('body')).not.toHaveAttribute('data-local-script', 'ready');
-  await page.locator('#right-interactive').click();
+  await clickFileAction(page, '#right-title', 'Enable JavaScript');
   await expect(frame.locator('body')).toHaveAttribute('data-local-script', 'ready');
   await frame.getByRole('link', { name: 'Next HTML' }).click();
   await expect(page.locator('#right-path')).toHaveAttribute('title', 'docs/second.htm');
@@ -2167,13 +2179,13 @@ test('opens and refreshes PDF previews in both panes', async ({ page }) => {
   await expect.poll(() => preview.getAttribute('src'), { timeout: 15000 }).not.toBe(firstURL);
   await expect.poll(() => rightPreview.getAttribute('src'), { timeout: 15000 }).not.toBe(rightFirstURL);
   const popup = page.waitForEvent('popup');
-  await page.locator('#file-title').getByRole('button', { name: 'Open PDF in new tab' }).click();
+  await clickFileAction(page, '#file-title', 'Open PDF in new tab');
   const opened = await popup;
   // Headless Chromium opens native PDFs through a blank popup, so navigation is covered by the unit test.
   expect(opened).toBeTruthy();
   await opened.close();
   const download = page.waitForEvent('download');
-  await page.locator('#file-title').getByRole('button', { name: 'Download' }).click();
+  await clickFileAction(page, '#file-title', 'Download');
   expect((await download).suggestedFilename()).toBe('sample.pdf');
 });
 
@@ -2268,6 +2280,7 @@ test('desktop and mobile views in both themes', async ({ page }, testInfo) => {
   await page.evaluate(() => { localStorage.setItem('markport-theme', 'light'); });
   await page.reload();
   if (!(await page.locator('#theme-toggle').isVisible())) await page.getByRole('button', { name: 'App settings' }).click();
+  await openAppSettings(page);
   await page.getByRole('button', { name: 'Theme: Light' }).click();
   await page.getByRole('menuitemradio', { name: 'Dark', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -2393,6 +2406,7 @@ test('shows accessible icon tools and unclipped tooltips in documents and expand
   await expect(page.locator('#table-overlay .component-copy')).not.toHaveAttribute('data-feedback');
   await page.keyboard.press('Escape');
   for (const theme of ['Light', 'Dark', 'Nord']) {
+    await openAppSettings(page);
     await page.getByRole('button', { name: /^Theme:/ }).click();
     await page.getByRole('menuitemradio', { name: theme, exact: true }).click();
     await page.screenshot({ path: testInfo.outputPath(`tools-${theme.toLowerCase()}.png`) });
@@ -2437,6 +2451,7 @@ test('copies component sources in both panes, expanded views, and after refresh'
     await copy('#table-overlay', wide);
     await page.keyboard.press('Escape');
   }
+  await openAppSettings(page);
   await page.getByRole('button', { name: /^Theme:/ }).click();
   await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click();
   await expect(page.locator('#content .diagram-source')).toBeVisible();
@@ -2722,7 +2737,7 @@ test('shows Git changes and refreshes a file diff', async ({ page }) => {
   await expect(page.locator('.diff-added .diff-code')).toContainText('changed');
   await writeFile(join(directory, 'sample.py'), 'print("changed again")\n');
   await expect(page.locator('.diff-added .diff-code')).toContainText('changed again', { timeout: 15000 });
-  await page.getByRole('button', { name: 'File', exact: true }).last().click();
+  await page.getByRole('button', { name: 'Current', exact: true }).click();
   await expect(page.locator('article .lntd:last-child pre')).toContainText('changed again');
   await writeFile(join(directory, 'docs', 'style.css'), 'h1 { color: red }');
   await page.goto(`http://127.0.0.1:${port}/?view=diff&path=docs%2Fstyle.css`);
@@ -2957,7 +2972,7 @@ for (const width of [1280, 390]) {
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'github-dark-dimmed');
-    await expect(page.locator('#theme-toggle')).toBeFocused();
+    await expect(page.locator('#header-more')).toBeFocused();
     await expect(page.locator('#theme-toggle')).toHaveAttribute('title', 'Theme: GitHub Dark Dimmed (Shift+T)');
     await page.keyboard.press('Shift+T');
     await page.keyboard.press('Escape');
@@ -3042,10 +3057,223 @@ for (const width of ['full', 'standard']) {
     await page.locator('#reload').click();
     await expect(content.locator('h2')).toHaveCount(251);
     await expect(page.locator('#right-content h2')).toHaveCount(251);
-    await page.locator('#file-title').getByRole('button', { name: 'Print / Save as PDF' }).click();
+    await clickFileAction(page, '#file-title', 'Print / Save as PDF');
     await expect(page.locator('#print-submit')).toBeEnabled();
     const print = page.frameLocator('#print-view iframe');
     await expect(print.locator('table')).toHaveCount(100); await expect(print.locator('h2')).toHaveCount(251);
     await page.locator('#print-close').click();
   });
 }
+
+test('mobile split drawer scrolls, closes cleanly, and ignores the desktop collapse preference', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=sample.py`);
+  await expect(page.locator('#right-content .line').first()).toBeVisible();
+  await expect.poll(() => page.locator('#file-title').evaluate((element) => element.clientHeight)).toBeLessThanOrEqual(82);
+  await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 500 });
+  const drawer = page.locator('#drawer-toggle');
+  const sidebar = page.locator('#sidebar');
+  await expect(sidebar).toHaveAttribute('inert', '');
+  await drawer.click();
+  await expect(drawer).toHaveAttribute('aria-expanded', 'true');
+  await expect(sidebar).not.toHaveAttribute('inert', '');
+  const list = page.locator('#files-list');
+  await list.evaluate((element) => {
+    for (let index = 0; index < 40; index++) {
+      const item = document.createElement('p');
+      item.textContent = `Item ${index}`;
+      element.append(item);
+    }
+    element.scrollTop = element.scrollHeight;
+  });
+  expect(await list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await page.locator('#search').focus();
+  await page.keyboard.press('Escape');
+  await expect(drawer).toHaveAttribute('aria-expanded', 'false');
+  await expect(drawer).toBeFocused();
+  await expect(sidebar).toHaveAttribute('inert', '');
+  await drawer.click();
+  await page.locator('#sidebar-backdrop').click({ position: { x: 375, y: 120 } });
+  await expect(drawer).toHaveAttribute('aria-label', 'Open file list');
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await expect(page.getByRole('button', { name: 'Expand sidebar', exact: true })).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('content search counts matched files and keeps the selected result and scroll position', async ({ page }) => {
+  await mkdir(join(directory, 'ux-search'), { recursive: true });
+  await writeFile(join(directory, 'ux-search', 'many.md'), 'ux-only-term\n'.repeat(45));
+  await writeFile(join(directory, 'ux-search', 'second.md'), 'ux-only-term\n');
+  await writeFile(join(directory, 'ux-search', 'unmatched.md'), 'nothing here\n');
+  await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
+  await page.keyboard.press('Control+Shift+f');
+  const query = page.locator('#content-query');
+  await expect(query).toBeFocused();
+  await query.fill('ux-only-term');
+  await page.locator('.content-search-filters summary').click();
+  await page.locator('#content-folder').fill('ux-search');
+  await expect(page.locator('.content-search-filters summary')).toHaveText('Filters (1)');
+  await page.locator('.content-search-filters summary').click();
+  await query.press('Enter');
+  await expect(page.locator('.content-search-status')).toContainText('46 matches in 2 files');
+  const results = page.locator('.content-search-results');
+  await expect(results.locator('details')).toHaveCount(2);
+  const result = results.getByRole('link', { name: /^ux-search\/many[.]md:23 / });
+  await result.scrollIntoViewIfNeeded();
+  const before = await results.evaluate((element) => element.scrollTop);
+  expect(before).toBeGreaterThan(0);
+  await result.click();
+  await expect(result).toHaveAttribute('aria-current', 'location');
+  await expect(page.locator('#L23')).toBeInViewport();
+  expect(await results.evaluate((element) => element.scrollTop)).toBe(before);
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('#search')).toBeFocused();
+  await page.keyboard.press('Control+Shift+f');
+  await expect(query).toHaveValue('ux-only-term');
+  await expect(result).toHaveAttribute('aria-current', 'location');
+});
+
+test('commands run through the keyboard and focus mode restores the reading position', async ({ page }) => {
+  const markdown = '# Project\n\n' + Array.from({ length: 30 }, (_, index) => `## Section ${index}\n\nSome notes.\n\n`).join('');
+  await writeFile(join(directory, 'ux-focus.md'), markdown);
+  await page.goto(`http://127.0.0.1:${port}/?path=ux-focus.md`);
+  const main = page.locator('#main');
+  await expect(main.locator('h1')).toHaveText('Project');
+  await page.keyboard.press('Control+Shift+p');
+  const commands = page.getByRole('dialog', { name: 'Commands', exact: true });
+  const query = commands.getByRole('combobox');
+  await expect(query).toBeFocused();
+  await query.fill('search file content');
+  await expect(commands.getByRole('option')).toHaveCount(1);
+  await query.press('Enter');
+  await expect(page.locator('#content-query')).toBeFocused();
+  await main.locator('article').focus();
+  await main.evaluate((element) => { element.scrollTop = 300; });
+  await page.keyboard.press('f');
+  await expect(page.locator('#app')).toHaveAttribute('data-reading-focus', 'left');
+  await expect(page.locator('header')).toBeHidden();
+  await page.getByRole('button', { name: 'Contents', exact: true }).click();
+  await expect(page.locator('#outline a').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('header')).toBeVisible();
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBe(300);
+  await openAppSettings(page);
+  await page.getByRole('combobox', { name: 'Content width', exact: true }).selectOption('wide');
+  await expect(page.locator('html')).toHaveAttribute('data-content-width', 'wide');
+});
+
+test('recent files hide removed paths and can be cleared or disabled', async ({ page }) => {
+  await writeFile(join(directory, 'ux-recent-a.md'), '# Recent A\n');
+  await writeFile(join(directory, 'ux-recent-b.md'), '# Recent B\n');
+  for (const file of ['ux-recent-a.md', 'ux-recent-b.md']) {
+    await page.goto(`http://127.0.0.1:${port}/?path=${file}`);
+    await expect(page.locator('#content h1')).toBeVisible();
+    await expect.poll(() => page.evaluate(() =>
+      Object.keys(localStorage).filter((key) => key.startsWith('markport-recent-files:')).some((key) => localStorage.getItem(key)?.includes(new URL(location.href).searchParams.get('path')!)),
+    )).toBe(true);
+  }
+  await rm(join(directory, 'ux-recent-a.md'));
+  await page.reload();
+  await page.keyboard.press('Control+k');
+  const recent = page.getByRole('region', { name: 'Recent files' });
+  await expect(recent.getByRole('link')).toHaveText('ux-recent-b.md');
+  await recent.getByRole('button', { name: 'Clear recent files' }).click();
+  await expect(recent).toBeHidden();
+  await openAppSettings(page);
+  const preference = page.getByRole('button', { name: 'Remember recent files' });
+  await preference.click();
+  await expect(preference).toHaveAttribute('aria-pressed', 'false');
+  await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
+  await expect(page.locator('#content h1')).toBeVisible();
+  await page.keyboard.press('Control+k');
+  await expect(recent).toBeHidden();
+  await openAppSettings(page);
+  await expect(preference).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('search, settings and Source remain reachable from focused Markdown', async ({ page }) => {
+  await writeFile(join(directory, 'ux-focus-actions.md'), '# Focus actions\n');
+  await page.goto(`http://127.0.0.1:${port}/?path=ux-focus-actions.md`);
+  await expect(page.locator('#content h1')).toHaveText('Focus actions');
+  const enterFocus = async () => {
+    await page.locator('#content').focus();
+    await page.keyboard.press('f');
+    await expect(page.locator('header')).toBeHidden();
+  };
+  await enterFocus();
+  await page.keyboard.press('Control+Shift+f');
+  await expect(page.locator('#content-query')).toBeFocused();
+  await enterFocus();
+  await page.keyboard.press('Shift+t');
+  await expect(page.locator('#theme-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await enterFocus();
+  await page.keyboard.press('Control+Shift+p');
+  await page.locator('#command-query').fill('source');
+  await page.locator('#command-query').press('Enter');
+  await expect(page.locator('#content')).toHaveAttribute('data-kind', 'code');
+  await expect(page.locator('#file-title')).toBeVisible();
+});
+
+test('recent files do not move a tree link out from under a click', async ({ page }) => {
+  await writeFile(join(directory, '000-first.md'), '# First entry\n');
+  await writeFile(join(directory, 'ux-recent-current.md'), '# Recent current\n');
+  await page.goto(`http://127.0.0.1:${port}/?path=ux-recent-current.md`);
+  await expect(page.locator('#content h1')).toHaveText('Recent current');
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('.recent-files a')).toBeInViewport();
+  await page.locator('#tree a[data-node-path="000-first.md"]').click();
+  await expect(page.locator('#content h1')).toHaveText('First entry');
+});
+
+test('file browsing and sidebar resizing work without browser storage', async ({ page }) => {
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Storage denied', 'SecurityError'); } });
+  });
+  await writeFile(join(directory, 'ux-storage.md'), '# Private browsing\n');
+  await page.goto(`http://127.0.0.1:${port}/?path=ux-storage.md`);
+  await expect(page.locator('#content h1')).toHaveText('Private browsing');
+  const resize = page.locator('#sidebar-resize');
+  await resize.press('ArrowRight');
+  await resize.press('ArrowRight');
+  await expect(page.locator('#sidebar')).toHaveCSS('width', '300px');
+  await page.keyboard.press('Control+k');
+  await expect(page.getByRole('region', { name: 'Recent files' }).getByRole('link')).toHaveText('ux-storage.md');
+  expect(errors).toEqual([]);
+});
+
+test('landscape content search can reach filters, submit and results', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 320 });
+  await writeFile(join(directory, 'ux-landscape.md'), '# Landscape search term\n');
+  await page.goto(`http://127.0.0.1:${port}/?path=README.md`);
+  await page.keyboard.press('Control+Shift+f');
+  await page.locator('#content-query').fill('Landscape search term');
+  await page.locator('.content-search-filters summary').click();
+  await page.locator('#content-include').fill('ux-landscape.md');
+  await page.locator('.content-search-actions button[type=submit]').click();
+  const result = page.locator('.content-search-results a');
+  await expect(result).toBeInViewport();
+  await result.click();
+  await expect(page.locator('#drawer-toggle')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('#content')).toContainText('Landscape search term');
+});
+
+test('disabling recent files clears the open list in another tab', async ({ page, context }) => {
+  const url = `http://127.0.0.1:${port}/?path=README.md`;
+  await page.goto(url);
+  const other = await context.newPage();
+  await other.goto(url);
+  await expect(other.locator('#content h1')).toBeVisible();
+  await other.keyboard.press('Control+k');
+  const recent = other.locator('.recent-files');
+  await expect(recent).toBeVisible();
+  await openAppSettings(page);
+  await page.getByRole('button', { name: 'Remember recent files' }).click();
+  await expect(recent).toBeHidden();
+  await openAppSettings(other);
+  await expect(other.getByRole('button', { name: 'Remember recent files' })).toHaveAttribute('aria-pressed', 'false');
+  await other.close();
+});

@@ -7,16 +7,17 @@ import { shortcutText } from './shortcuts';
 import { bindDropdownMenu } from './dropdownMenu';
 import { printFile, type createPrintView } from './printView';
 import type { FileView } from './fileGit';
+import { isReviewing, type AppMode } from './navigation';
+import { fileLabel } from './fileLabel';
 import type { TreeView } from './tree';
 import type { TabTitle } from './tabTitle';
 import type { createContentWidth } from './contentWidth';
 import type { createPreview } from './preview';
 
-type Mode = FileView | 'changes' | 'paste' | 'history';
+type Mode = AppMode;
 type ChangesViewOptions = {
   content: HTMLElement; title: HTMLElement; outline: HTMLElement; main: HTMLElement;
   changesTree: HTMLElement; historyTree: HTMLElement; changesTab: HTMLButtonElement;
-  sidebar: HTMLElement; sidebarToggle: HTMLButtonElement;
   view: Pick<TreeView, 'revealDirectory'>;
   tabTitle: Pick<TabTitle, 'setFallback'>;
   contentWidth: Pick<ReturnType<typeof createContentWidth>, 'createButton'>;
@@ -29,13 +30,15 @@ type ChangesViewOptions = {
   getDisplayedPath: () => string; getDisplayedMode: () => Mode;
   showFiles: () => void;
   selectFileView: (mode: FileView) => void;
+  toggleReadingFocus?: () => void;
+  selectReviewView: (mode: 'diff' | 'current' | 'base') => void;
   navigate: (url: string) => void; openRight: (path: string) => void;
   openPDF: (path: string) => void; downloadFile: (path: string) => void;
   requestRefresh: () => void; getGit: <T>(url: string) => Promise<T>;
 };
 
 export function createChangesView(deps: ChangesViewOptions) {
-  const { content, title, outline, main, changesTree, historyTree, changesTab, sidebar, sidebarToggle,
+  const { content, title, outline, main, changesTree, historyTree, changesTab,
     view, tabTitle, contentWidth, preview, printView, selected, selectedMode, selectedBase,
     selectFileView, navigate, openRight, openPDF, downloadFile, requestRefresh, getGit } = deps;
   const { setInteractive } = preview;
@@ -63,9 +66,10 @@ export function createChangesView(deps: ChangesViewOptions) {
   let changeRootId = '';
   let shownBase: string | undefined;
   let lastRevealedDiff = '';
+  let refreshReviewTitle: (() => void) | undefined;
   let titleMenuLifetime: AbortController | undefined;
   function syncComparisonControls(): void {
-    const mode = selectedMode(); const active = mode === 'changes' || mode === 'diff';
+    const mode = selectedMode(); const active = mode === 'changes' || isReviewing();
     comparisonControls.hidden = !active;
     if (!active) return;
     const base = selectedBase();
@@ -114,9 +118,11 @@ export function createChangesView(deps: ChangesViewOptions) {
     if (button) applyDiffAvailability(button, path);
   }
   function showTitle(path: string, kind = '', missing = false, canDownload = true): void {
+    refreshReviewTitle = undefined;
     titleMenuLifetime?.abort();
     titleMenuLifetime = undefined;
     title.replaceChildren();
+    title.dataset.view = selectedMode();
     if (selectedMode() === 'history') {
       const heading = document.createElement('strong'); heading.textContent = `Git history${new URL(location.href).searchParams.get('commit') ? ` · ${new URL(location.href).searchParams.get('commit')!.slice(0, 7)}` : ''}`;
       title.append(heading); tabTitle.setFallback('Git history — markport'); return;
@@ -125,26 +131,73 @@ export function createChangesView(deps: ChangesViewOptions) {
       const heading = document.createElement('strong'); heading.textContent = 'Git changes'; title.append(heading); tabTitle.setFallback('Git changes — markport'); return;
     }
     if (!path) { title.textContent = deps.getRootName() || 'markport'; tabTitle.setFallback('markport'); return; }
-    const crumbs = document.createElement('div'); crumbs.className = 'breadcrumbs';
+    const crumbs = document.createElement('div');
+    crumbs.className = 'breadcrumbs';
+    crumbs.title = path;
     const parts = path.split('/');
-    parts.forEach((part, index) => {
-      if (index) { const separator = document.createElement('span'); separator.className = 'crumb-separator'; separator.textContent = ' / '; crumbs.append(separator); }
-      if (index < parts.length - 1) {
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'crumb'; button.textContent = part;
-        button.addEventListener('click', () => {
-          deps.showFiles();
-          if (sidebar.classList.contains('collapsed')) sidebarToggle.click();
-          if (window.innerWidth <= 700) sidebar.classList.add('open');
-          view.revealDirectory(parts.slice(0, index + 1).join('/'));
-        }); crumbs.append(button);
-      } else { const label = document.createElement('strong'); label.textContent = part; if (missing) label.className = 'missing'; crumbs.append(label); }
-    });
+    titleMenuLifetime = new window.AbortController();
+    function parentButton(index: number): HTMLButtonElement {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'crumb';
+      const directory = parts.slice(0, index + 1).join('/');
+      button.textContent = parts[index];
+      button.title = directory;
+      button.addEventListener('click', () => {
+        deps.showFiles();
+        view.revealDirectory(directory);
+      });
+      return button;
+    }
+    function separator(): void {
+      const element = document.createElement('span');
+      element.className = 'crumb-separator';
+      element.textContent = ' / ';
+      crumbs.append(element);
+    }
+    const parent = parts.length - 2;
+    if (parent > 1) {
+      crumbs.append(parentButton(0));
+      separator();
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'crumb crumb-more';
+      more.textContent = '…';
+      more.title = parts.slice(1, parent).join('/');
+      more.setAttribute('aria-label', 'Show parent directories');
+      more.setAttribute('aria-haspopup', 'menu');
+      more.setAttribute('aria-expanded', 'false');
+      const omitted = document.createElement('div');
+      omitted.className = 'crumb-menu';
+      omitted.hidden = true;
+      omitted.setAttribute('role', 'menu');
+      const dropdown = bindDropdownMenu({ button: more, menu: omitted, signal: titleMenuLifetime.signal });
+      for (let index = 1; index < parent; index++) {
+        const button = parentButton(index);
+        button.setAttribute('role', 'menuitem');
+        button.addEventListener('click', () => dropdown.close());
+        omitted.append(button);
+      }
+      crumbs.append(more, omitted);
+      separator();
+    } else if (parent === 1) {
+      crumbs.append(parentButton(0));
+      separator();
+    }
+    if (parent >= 0) {
+      crumbs.append(parentButton(parent));
+      separator();
+    }
+    const label = fileLabel(path);
+    if (missing) label.classList.add('missing');
+    crumbs.append(label);
     title.append(crumbs);
     const actions = document.createElement('div'); actions.className = 'title-actions';
-    const segment = (choices: { label: string; selected: boolean; disabled?: boolean; diff?: boolean; select: () => void }[]): void => {
-      const group = document.createElement('div'); group.className = 'view-segment'; group.setAttribute('role', 'group'); group.setAttribute('aria-label', choices.map((choice) => choice.label).join(' or '));
+    const segment = (choices: { label: string; selected: boolean; disabled?: boolean; diff?: boolean; secondary?: boolean; select: () => void }[], className = ''): void => {
+      const group = document.createElement('div'); group.className = `view-segment ${className}`; group.setAttribute('role', 'group'); group.setAttribute('aria-label', choices.map((choice) => choice.label).join(' or '));
       for (const choice of choices) {
         const button = document.createElement('button'); button.type = 'button'; button.textContent = choice.label;
+        button.classList.toggle('secondary-view', Boolean(choice.secondary));
         button.setAttribute('aria-pressed', String(choice.selected)); button.disabled = Boolean(choice.disabled);
         if (choice.diff) { button.dataset.diff = ''; if (!choice.selected) applyDiffAvailability(button, path); }
         button.addEventListener('click', choice.select); group.append(button);
@@ -177,19 +230,34 @@ export function createChangesView(deps: ChangesViewOptions) {
         reviewNext.addEventListener('click', markReviewedAndNext); navigation.append(reviewNext);
         actions.append(navigation);
       }
-      const deleted = currentChanges?.changes.find((change) => change.path === path)?.status === 'deleted';
-      segment([{ label: 'File', selected: false, disabled: deleted, select: () => selectFileView('file') }, { label: 'Diff', selected: true, select: () => {} },
-        { label: 'History', selected: false, select: () => selectFileView('file-history') }, { label: 'Blame', selected: false, disabled: deleted, select: () => selectFileView('blame') }]);
+    }
+    if (isReviewing()) {
+      const change = currentChanges?.changes.find((item) => item.path === path);
+      const mode = selectedMode();
+      const hasBase = Boolean(currentChanges?.commit || currentChanges?.base);
+      // The working tree can change while the displayed revision stays identical.
+      refreshReviewTitle = () => {
+        if (path !== selected() || mode !== selectedMode() || !isReviewing()) return;
+        const status = currentChanges?.changes.find((item) => item.path === path)?.status;
+        if (change?.status !== status || hasBase !== Boolean(currentChanges?.commit || currentChanges?.base)) {
+          showTitle(path, kind, missing, canDownload);
+        }
+      };
+      segment([
+        { label: 'Diff', selected: selectedMode() === 'diff', select: () => deps.selectReviewView('diff') },
+        { label: 'Current', selected: selectedMode() === 'file', disabled: change?.status === 'deleted', select: () => deps.selectReviewView('current') },
+        { label: 'Base', selected: selectedMode() === 'review-base', disabled: change?.status === 'added' || !hasBase, select: () => deps.selectReviewView('base') },
+      ], 'review-views');
     } else {
       segment([{ label: 'File', selected: selectedMode() === 'file', select: () => selectFileView('file') },
         { label: 'Diff', selected: false, diff: true, select: () => selectFileView('diff') },
-        { label: 'History', selected: selectedMode() === 'file-history', select: () => selectFileView('file-history') },
-        { label: 'Blame', selected: selectedMode() === 'blame', select: () => selectFileView('blame') }]);
+        { label: 'History', selected: selectedMode() === 'file-history', secondary: true, select: () => selectFileView('file-history') },
+        { label: 'Blame', selected: selectedMode() === 'blame', secondary: true, select: () => selectFileView('blame') }], 'file-views');
     }
-    if (selectedMode() === 'file' && (kind === 'markdown' || kind === 'html')) {
-      segment([{ label: 'Preview', selected: !deps.getSourceMode(), select: () => { if (deps.getSourceMode()) { deps.setSourceMode(false); const url = new URL(location.href); url.searchParams.delete('source'); history.pushState({ ...history.state, scroll: main.scrollTop }, '', url); requestRefresh(); } } }, { label: 'Source', selected: deps.getSourceMode(), select: () => { if (!deps.getSourceMode()) { deps.setSourceMode(true); const url = new URL(location.href); url.searchParams.set('source', '1'); history.pushState({ ...history.state, scroll: main.scrollTop }, '', url); requestRefresh(); } } }]);
+    if (['file', 'review-base'].includes(selectedMode()) && (kind === 'markdown' || kind === 'html')) {
+      segment([{ label: 'Preview', selected: !deps.getSourceMode(), select: () => { if (deps.getSourceMode()) { deps.setSourceMode(false); const url = new URL(location.href); url.searchParams.delete('source'); history.pushState({ ...history.state, scroll: main.scrollTop }, '', url); requestRefresh(); } } }, { label: 'Source', selected: deps.getSourceMode(), select: () => { if (!deps.getSourceMode()) { deps.setSourceMode(true); const url = new URL(location.href); url.searchParams.set('source', '1'); history.pushState({ ...history.state, scroll: main.scrollTop }, '', url); requestRefresh(); } } }], 'source-views');
     }
-    if (kind === 'html') {
+    if (kind === 'html' && selectedMode() === 'file') {
       const interactive = document.createElement('button'); interactive.type = 'button'; interactive.className = 'interactive-toggle';
       const enabled = preview.hasInteractive(path);
       interactive.textContent = enabled ? 'Disable JavaScript' : 'Enable JavaScript';
@@ -201,12 +269,12 @@ export function createChangesView(deps: ChangesViewOptions) {
     if (kind === 'markdown' && content.dataset.kind === 'markdown' && selectedMode() === 'file' && !missing) actions.append(contentWidth.createButton());
     const menuButton = document.createElement('button'); menuButton.type = 'button'; menuButton.className = 'title-more'; setIcon(menuButton, 'more'); menuButton.title = 'File actions'; menuButton.setAttribute('aria-label', 'File actions'); menuButton.setAttribute('aria-expanded', 'false'); menuButton.setAttribute('aria-haspopup', 'menu');
     const menu = document.createElement('div'); menu.className = 'title-menu'; menu.setAttribute('role', 'menu'); menu.hidden = true;
-    titleMenuLifetime = new window.AbortController();
     const titleMenu = bindDropdownMenu({ button: menuButton, menu, signal: titleMenuLifetime.signal });
     const closeMenu = (): void => titleMenu.close(true);
     const addAux = (label: string, icon: IconName, action: (button: HTMLButtonElement) => void, visible = true): void => {
       if (!visible) return;
-      const desktop = document.createElement('button'); desktop.type = 'button'; desktop.className = 'title-icon'; setIcon(desktop, icon); desktop.title = label; desktop.setAttribute('aria-label', label); desktop.addEventListener('click', () => action(desktop)); auxiliary.append(desktop);
+      const desktop = document.createElement('button'); desktop.type = 'button'; desktop.className = 'title-icon'; setIcon(desktop, icon); desktop.title = label; desktop.setAttribute('aria-label', label); desktop.addEventListener('click', () => action(desktop));
+      if (label !== 'Focus mode') (label === 'Contents' ? actions : auxiliary).append(desktop);
       const mobile = document.createElement('button'); mobile.type = 'button'; mobile.setAttribute('role', 'menuitem'); mobile.textContent = label; mobile.addEventListener('click', () => { closeMenu(); action(mobile); }); menu.append(mobile);
     };
     addAux('Open on right', 'panelRight', () => openRight(path), selectedMode() === 'file');
@@ -215,6 +283,8 @@ export function createChangesView(deps: ChangesViewOptions) {
     addAux('Download', 'download', () => downloadFile(path), ['file', 'diff'].includes(selectedMode()) && canDownload && !missing && (selectedMode() !== 'diff' || currentChanges?.changes.find((change) => change.path === path)?.status !== 'deleted'));
     addAux('Copy path', 'copy', (button) => copyWithFeedback(button, path, 'Copy path'));
     addAux('Contents', 'list', () => outline.classList.toggle('open'), !outline.hidden);
+    const canFocus = kind === 'markdown' && content.dataset.kind === 'markdown';
+    addAux('Focus mode', 'maximize', () => deps.toggleReadingFocus?.(), canFocus);
     const mobileChoices = [...actions.querySelectorAll<HTMLButtonElement>('.view-segment button, .review-toggle, .diff-navigation button, .interactive-toggle')].map((control) => {
       const item = document.createElement('button'); item.type = 'button';
       item.textContent = control.getAttribute('aria-label') ?? control.textContent;
@@ -226,6 +296,11 @@ export function createChangesView(deps: ChangesViewOptions) {
       return item;
     });
     menu.prepend(...mobileChoices);
+    if (isReviewing()) {
+      for (const [label, mode] of [['History', 'file-history'], ['Blame', 'blame']] as const) {
+        addAux(label, mode === 'blame' ? 'info' : 'list', () => selectFileView(mode), mode !== 'blame' || currentChanges?.changes.find((item) => item.path === path)?.status !== 'deleted');
+      }
+    }
     const parentCrumb = [...crumbs.querySelectorAll<HTMLButtonElement>('.crumb')].at(-1);
     if (parentCrumb) {
       const parentAction = document.createElement('button'); parentAction.type = 'button'; parentAction.textContent = 'Show parent folder'; parentAction.setAttribute('role', 'menuitem');
@@ -233,6 +308,7 @@ export function createChangesView(deps: ChangesViewOptions) {
       menu.append(parentAction);
     }
     actions.append(auxiliary, menuButton, menu);
+    if (canFocus) menuButton.classList.add('has-focus-mode');
     title.append(actions); tabTitle.setFallback(`${parts.at(-1)} — markport`);
   }
   function toggleReview(change: Change): void {
@@ -291,8 +367,9 @@ export function createChangesView(deps: ChangesViewOptions) {
       lastRevealedDiff = '';
     }
     const path = selected();
-    if (selectedMode() !== 'diff') lastRevealedDiff = '';
-    if (selectedMode() === 'diff' && path !== lastRevealedDiff) {
+    const reviewing = isReviewing();
+    if (!reviewing) lastRevealedDiff = '';
+    if (reviewing && path !== lastRevealedDiff) {
       let folder = path.slice(0, path.lastIndexOf('/'));
       while (folder) {
         collapsedChangeFolders.delete(folder);
@@ -304,12 +381,16 @@ export function createChangesView(deps: ChangesViewOptions) {
     const key = `${JSON.stringify(currentChanges)}:${reviewVersion}`;
     const isReviewed = (change: Change): boolean => review.has(change.path, change.revision);
     if (displayedChanges !== key) {
+      const scroll = changesTree.scrollTop;
       renderChanges(changesTree, currentChanges, isReviewed, toggleReview, onlyUnreviewed, setReviewFilter, treeChanges, setTreeChanges, collapsedChangeFolders, toggleChangeFolder, true);
+      changesTree.scrollTop = scroll;
       displayedChanges = key;
     }
     changesTree.querySelector<HTMLAnchorElement>('a[aria-current="page"]')?.removeAttribute('aria-current');
-    const active = [...changesTree.querySelectorAll<HTMLAnchorElement>('a[href]')].find((link) => selectedMode() === 'diff' && link.getAttribute('href') === diffURL(path, selectedBase()));
-    active?.setAttribute('aria-current', 'page');
+    if (reviewing) {
+      const active = [...changesTree.querySelectorAll<HTMLAnchorElement>('a[href]')].find((link) => new URL(link.href).searchParams.get('path') === path);
+      active?.setAttribute('aria-current', 'page');
+    }
     if (selectedMode() === 'diff' && deps.getDisplayedMode() === 'diff' && deps.getDisplayedPath() === path) {
       const change = currentChanges.changes.find((item) => item.path === path);
       const button = title.querySelector<HTMLButtonElement>('.review-toggle');
@@ -348,9 +429,9 @@ export function createChangesView(deps: ChangesViewOptions) {
   }
   function acceptChanges(reply: ChangesReply): void {
     currentChanges = reply;
-    if (selectedMode() === 'changes' || selectedMode() === 'diff') comparisonError.hidden = true;
+    if (selectedMode() === 'changes' || isReviewing()) comparisonError.hidden = true;
     if (review.sync(reply)) reviewVersion++;
-    updateChangeViews(); syncDiffButton(selected());
+    updateChangeViews(); syncDiffButton(selected()); refreshReviewTitle?.();
   }
   function mergeHistory(first: HistoryPage, knownHead?: string): boolean {
     if (knownHead && first.head !== knownHead) {

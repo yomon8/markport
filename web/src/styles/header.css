@@ -96,20 +96,68 @@ header button > .icon {
   margin: auto;
 }
 
-#drawer-toggle,
-#header-more {
+#drawer-toggle {
   display: none;
 }
 
+header {
+  position: relative;
+}
+
 header #header-more {
+  display: inline-grid;
   place-items: center;
 }
 
 #header-extras {
+  display: none;
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 18px;
+  z-index: 30;
+  width: min(240px, calc(100vw - 16px));
+  padding: 6px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px #0004;
+}
+
+#header-extras.open {
+  display: grid;
+}
+
+header #header-extras > button,
+#header-extras > label {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 8px;
   display: flex;
   align-items: center;
   gap: 8px;
-  position: relative;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  font-size: 13px;
+}
+
+header #header-extras > button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--hover);
+}
+
+#header-extras > label select {
+  margin-left: auto;
+  padding: 4px;
+}
+
+header #header-extras .icon {
+  margin: 0;
+}
+
+#header-extras > :is(#theme-toggle, #server-info-toggle):after {
+  content: attr(aria-label);
 }
 
 #theme-toggle {
@@ -153,8 +201,8 @@ header #reload .reload-icon {
 
 #theme-menu:not([hidden]) {
   position: absolute;
-  right: 0;
-  top: calc(100% + 8px);
+  top: 0;
+  right: calc(100% + 4px);
   z-index: 35;
   display: grid;
   min-width: 130px;
@@ -183,4 +231,37 @@ header #reload .reload-icon {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 700;
+}
+
+
+@media (max-width: 480px) {
+  #header-extras {
+    right: 8px;
+  }
+
+  #theme-menu:not([hidden]) {
+    top: 34px;
+    right: 6px;
+    width: calc(100% - 12px);
+  }
+}
+
+#header-extras > button[aria-pressed] span {
+  margin-left: auto;
+  font-weight: 650;
+}
+
+@media (max-height: 340px) {
+  #header-extras {
+    max-height: calc(100dvh - 62px);
+    overflow: auto;
+  }
+
+  #theme-menu:not([hidden]) {
+    position: fixed;
+    right: 10px;
+    top: 52px;
+    width: min(240px, calc(100vw - 20px));
+    max-height: calc(100dvh - 62px);
+  }
 }

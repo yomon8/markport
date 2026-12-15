@@ -1,3 +1,4 @@
+import { openAppSettings } from './uiHelpers';
 import { test, expect, type Page } from '@playwright/test';
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -35,6 +36,7 @@ const presets = [
 const url = (query: string): string => `http://127.0.0.1:${port}/${query}`;
 async function choose(page: Page, label: string): Promise<void> {
   if (!(await page.locator('#theme-toggle').isVisible())) await page.getByRole('button', { name: 'App settings' }).click();
+  await openAppSettings(page);
   await page.locator('#theme-toggle').click();
   await page.getByRole('menuitemradio', { name: label, exact: true }).click();
 }
@@ -155,6 +157,7 @@ for (const width of [1280, 390, 320]) {
     await page.goto(url('?path=demo.md&right=demo.md'));
     for (const pane of ['#content', '#right-content']) await expect(page.locator(`${pane} .diagram-image svg`)).toBeVisible();
     if (width <= 700) await page.getByRole('button', { name: 'App settings' }).click();
+    await openAppSettings(page);
     await page.locator('#theme-toggle').click();
     const menu = await page.locator('#theme-menu').boundingBox();
     expect(menu!.x).toBeGreaterThanOrEqual(0);

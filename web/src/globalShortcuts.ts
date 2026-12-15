@@ -1,19 +1,18 @@
 import { diffURL, type Change } from './diff';
 import type { AppMode } from './navigation';
-import { editingShortcutTarget, matchesShortcut, shortcutText } from './shortcuts';
+import { editingShortcutTarget, matchesShortcut } from './shortcuts';
 import { createVimKeys, scrollVim, vimBlocked } from './vimNavigation';
 
 type GlobalShortcutDeps = {
   main: HTMLElement;
   rightPane: HTMLElement;
-  sidebar: HTMLElement;
   outline: HTMLElement;
-  search: HTMLInputElement;
-  drawerToggle: HTMLButtonElement;
-  sidebarToggle: HTMLButtonElement;
+  sidebarControls: { toggle: () => void; closeDrawer: (restoreFocus?: boolean) => boolean };
   pasteToggle: HTMLButtonElement;
-  headerMore: HTMLButtonElement;
-  headerExtras: HTMLElement;
+  openTheme: () => void;
+  openCommands: () => void;
+  toggleReadingFocus: () => void;
+  closeReadingFocus: () => boolean;
   activePane: () => 'left' | 'right';
   selected: () => string;
   selectedMode: () => AppMode;
@@ -22,7 +21,7 @@ type GlobalShortcutDeps = {
   diffNeighbor: (path: string, direction: -1 | 1, unreviewedOnly: boolean) => Change | undefined;
   markReviewedAndNext: () => void;
   navigate: (url: string) => void;
-  showFilesSidebar: () => void;
+  focusSearch: (mode: 'files' | 'contents') => void;
   cycleContentWidth: () => void;
   openServerInfo: () => void;
   openShortcutHelp: () => void;
@@ -46,7 +45,28 @@ export function registerGlobalShortcuts(deps: GlobalShortcutDeps): () => void {
       return;
     }
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-    if (editingShortcutTarget(event.target)) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (matchesShortcut(event, 'close') && (deps.closeReadingFocus() || deps.sidebarControls.closeDrawer(true))) {
+      event.preventDefault();
+      return;
+    }
+    const editing = editingShortcutTarget(event.target);
+    const inSearch = event.target instanceof HTMLElement && Boolean(event.target.closest('#files-panel form'));
+    if ((!editing || inSearch) && (matchesShortcut(event, 'contentSearch') || ((event.ctrlKey || event.metaKey) && matchesShortcut(event, 'search')))) {
+      event.preventDefault();
+      deps.focusSearch(matchesShortcut(event, 'contentSearch') ? 'contents' : 'files');
+      return;
+    }
+    if (matchesShortcut(event, 'commandPalette')) {
+      event.preventDefault();
+      if (!event.repeat) deps.openCommands();
+      return;
+    }
+    if (editing) return;
+    if (matchesShortcut(event, 'readingFocus') && !event.repeat) {
+      deps.toggleReadingFocus();
+      return;
+    }
 
     if (matchesShortcut(event, 'pasteMode') || matchesShortcut(event, 'themeMenu')) {
       if (event.repeat || document.querySelector('dialog[open]')) return;
@@ -55,11 +75,7 @@ export function registerGlobalShortcuts(deps: GlobalShortcutDeps): () => void {
       if (matchesShortcut(event, 'pasteMode')) {
         if (deps.selectedMode() !== 'paste') deps.pasteToggle.click();
       } else {
-        if (window.innerWidth <= 700) {
-          deps.headerExtras.classList.add('open');
-          deps.headerMore.setAttribute('aria-expanded', 'true');
-        }
-        document.querySelector<HTMLButtonElement>('#theme-toggle')!.click();
+        deps.openTheme();
       }
       return;
     }
@@ -91,18 +107,11 @@ export function registerGlobalShortcuts(deps: GlobalShortcutDeps): () => void {
 
     if (matchesShortcut(event, 'search')) {
       event.preventDefault();
-      deps.showFilesSidebar();
-      deps.sidebar.classList.remove('collapsed');
-      deps.sidebarToggle.setAttribute('aria-expanded', 'true');
-      deps.sidebarToggle.setAttribute('aria-label', 'Collapse sidebar');
-      deps.sidebarToggle.title = `Collapse sidebar (${shortcutText('sidebar')})`;
-      if (window.innerWidth <= 700) deps.sidebar.classList.add('open');
-      deps.search.focus();
+      deps.focusSearch('files');
     }
     if (matchesShortcut(event, 'sidebar')) {
       event.preventDefault();
-      if (window.innerWidth <= 700) deps.drawerToggle.click();
-      else deps.sidebarToggle.click();
+      deps.sidebarControls.toggle();
     }
     if (matchesShortcut(event, 'serverInfo')) {
       event.preventDefault();
@@ -113,7 +122,6 @@ export function registerGlobalShortcuts(deps: GlobalShortcutDeps): () => void {
       deps.openShortcutHelp();
     }
     if (matchesShortcut(event, 'close')) {
-      deps.sidebar.classList.remove('open');
       deps.outline.classList.remove('open');
       deps.closeOverlays();
     }
