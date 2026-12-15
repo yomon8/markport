@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 )
 
@@ -43,9 +44,10 @@ type Page struct {
 }
 
 type Store struct {
-	Path string
-	root *os.Root
-	base *os.File
+	Path      string
+	root      *os.Root
+	base      *os.File
+	worktrees atomic.Pointer[worktreeSet]
 }
 
 func New(dir string) (*Store, error) {
@@ -127,7 +129,7 @@ func Excluded(name string) bool {
 }
 
 func (s *Store) Open(name string) (*os.File, error) {
-	parts, err := Parts(name)
+	parts, err := s.Parts(name)
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +140,7 @@ func (s *Store) OpenDir(name string) (*os.File, error) {
 	if name == "" {
 		return s.openParts(nil, true)
 	}
-	parts, err := Parts(name)
+	parts, err := s.Parts(name)
 	if err != nil {
 		return nil, err
 	}
@@ -256,6 +258,9 @@ func (s *Store) List(ctx context.Context, dir string, offset int, focus string) 
 		}
 		typeName := ""
 		if info.IsDir() {
+			if s.hiddenDirectory(ctx, rel) {
+				continue
+			}
 			typeName = "directory"
 		} else if info.Mode().IsRegular() {
 			typeName = "file"
@@ -412,6 +417,9 @@ func (s *Store) tree(dir string) ([]Node, error) {
 			continue
 		}
 		if info.IsDir() {
+			if s.hiddenDirectory(context.Background(), rel) {
+				continue
+			}
 			children, err := s.tree(rel)
 			if err != nil {
 				continue

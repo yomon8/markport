@@ -36,9 +36,10 @@ type ChangeBatch struct {
 }
 
 type WatchOptions struct {
-	ExtraDirs []string
-	MaxDirs   int
-	Debounce  time.Duration
+	ExtraDirs        []string
+	MaxDirs          int
+	Debounce         time.Duration
+	RefreshWorktrees func(context.Context) bool
 }
 
 type extraWatchRequest struct {
@@ -63,20 +64,22 @@ type nativeWatcher struct {
 // Watcher owns a complete set of directory watches, or falls back to polling.
 // The event loop owns directories; mu protects subscribers and shutdown.
 type Watcher struct {
-	store         *Store
-	native        *nativeWatcher
-	opts          WatchOptions
-	directories   map[string]bool
-	extra         map[string]bool
-	mode          atomic.Value
-	cancel        context.CancelFunc
-	done          chan struct{}
-	closeErr      error
-	mu            sync.Mutex
-	closed        bool
-	nextID        uint64
-	subscribers   map[uint64]chan ChangeBatch
-	extraRequests chan extraWatchRequest
+	store           *Store
+	native          *nativeWatcher
+	opts            WatchOptions
+	directories     map[string]bool
+	extra           map[string]bool
+	mode            atomic.Value
+	cancel          context.CancelFunc
+	done            chan struct{}
+	closeErr        error
+	mu              sync.Mutex
+	closed          bool
+	nextID          uint64
+	subscribers     map[uint64]chan ChangeBatch
+	extraRequests   chan extraWatchRequest
+	worktreeUpdates chan struct{}
+	worktrees       *worktreeSet
 }
 
 func (s *Store) Watch(ctx context.Context, opts WatchOptions) (*Watcher, error) {
@@ -87,7 +90,11 @@ func (s *Store) Watch(ctx context.Context, opts WatchOptions) (*Watcher, error) 
 		opts.Debounce = 200 * time.Millisecond
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	w := &Watcher{store: s, opts: opts, directories: make(map[string]bool), extra: make(map[string]bool), cancel: cancel, done: make(chan struct{}), subscribers: make(map[uint64]chan ChangeBatch), extraRequests: make(chan extraWatchRequest)}
+	w := &Watcher{
+		store: s, opts: opts, directories: make(map[string]bool), extra: make(map[string]bool),
+		cancel: cancel, done: make(chan struct{}), subscribers: make(map[uint64]chan ChangeBatch),
+		extraRequests: make(chan extraWatchRequest), worktreeUpdates: make(chan struct{}, 1), worktrees: s.worktrees.Load(),
+	}
 	w.mode.Store("poll")
 	if !watchSupported {
 		w.finish()
@@ -155,6 +162,39 @@ func (w *Watcher) AddExtraDirs(ctx context.Context, directories []string) error 
 			return os.ErrClosed
 		}
 	}
+}
+
+// RefreshWorktrees schedules reconciliation on the watcher's event loop.
+// Multiple changes before the next iteration only need the latest snapshot.
+func (w *Watcher) RefreshWorktrees() {
+	select {
+	case w.worktreeUpdates <- struct{}{}:
+	default:
+	}
+}
+
+func (w *Watcher) syncWorktrees(ctx context.Context) error {
+	next := w.store.worktrees.Load()
+	if next == nil || next == w.worktrees {
+		return nil
+	}
+	for _, name := range next.roots {
+		w.removeTree(filepath.Join(w.store.Path, filepath.FromSlash(name)))
+	}
+	if w.worktrees != nil {
+		for _, name := range w.worktrees.roots {
+			if w.store.InWorktree(name) {
+				continue
+			}
+			if info, err := w.store.root.Lstat(name); err == nil && info.IsDir() {
+				if err := w.addTree(ctx, name); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	w.worktrees = next
+	return nil
 }
 
 func (w *Watcher) Close() error {
@@ -244,6 +284,16 @@ func (w *Watcher) addDirectory(directory string) error {
 func (w *Watcher) addTree(ctx context.Context, relative string) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	// A newly imported checkout may already contain thousands of directories.
+	// Resolve its marker before spending the watch budget on its children.
+	if relative != "" && w.Mode() == "watch" && w.opts.RefreshWorktrees != nil {
+		if info, err := w.store.root.Lstat(relative + "/.git"); err == nil && info.Mode().IsRegular() {
+			w.opts.RefreshWorktrees(ctx)
+		}
+	}
+	if w.store.InWorktree(relative) {
+		return nil
 	}
 	directory := filepath.Join(w.store.Path, filepath.FromSlash(relative))
 	if w.directories[directory] {
@@ -363,6 +413,11 @@ func (w *Watcher) loop(ctx context.Context) {
 			return
 		case <-tick:
 			flush()
+		case <-w.worktreeUpdates:
+			if err := w.syncWorktrees(ctx); err != nil {
+				fallback()
+				return
+			}
 		case request := <-w.extraRequests:
 			if err := request.ctx.Err(); err != nil {
 				request.result <- err
@@ -408,6 +463,25 @@ func (w *Watcher) loop(ctx context.Context) {
 					continue
 				}
 				relative = filepath.ToSlash(relative)
+				if w.store.InWorktree(relative) {
+					if w.store.worktrees.Load().roots[pathKey(relative)] != "" && event.Op&(fsnotify.Remove|fsnotify.Rename|fsnotify.Create) != 0 {
+						batch.Created = true
+						armTimer()
+					}
+					continue
+				}
+				// A worktree can be created in an existing empty directory.
+				if path.Base(relative) == ".git" && path.Dir(relative) != "." && event.Op&(fsnotify.Create|fsnotify.Rename|fsnotify.Remove) != 0 {
+					if _, err := Parts(path.Dir(relative)); err != nil {
+						continue
+					}
+					if w.opts.RefreshWorktrees != nil && w.opts.RefreshWorktrees(ctx) {
+						batch.Overflow = true
+					}
+					batch.Git = true
+					armTimer()
+					continue
+				}
 				if _, err := Parts(relative); err != nil {
 					continue
 				}

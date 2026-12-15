@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/markport/markport/internal/files"
@@ -30,6 +31,7 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 			defer close(done)
 			defer close(failures)
 			defer s.closeEventSubscribers()
+			s.refreshWorktrees(watchCtx)
 			directories, err := gitdiff.WatchDirs(watchCtx, s.Files)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
@@ -37,7 +39,7 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 				}
 				return
 			}
-			watcher, err := s.Files.Watch(watchCtx, files.WatchOptions{ExtraDirs: directories})
+			watcher, err := s.Files.Watch(watchCtx, files.WatchOptions{ExtraDirs: directories, RefreshWorktrees: s.refreshWorktrees})
 			if watcher != nil {
 				defer watcher.Close()
 			}
@@ -53,6 +55,7 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 			s.watcher = watcher
 			s.gitWatchReady = len(directories) > 0
 			s.watchMu.Unlock()
+			watcher.RefreshWorktrees()
 			for {
 				select {
 				case <-watchCtx.Done():
@@ -62,6 +65,10 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 						return
 					}
 					invalidate := batch.Created || batch.Overflow || batch.Git
+					if invalidate && s.refreshWorktrees(watchCtx) {
+						batch.Overflow = true
+					}
+					batch.Paths = slices.DeleteFunc(batch.Paths, s.Files.InWorktree)
 					for _, name := range batch.Paths {
 						invalidate = invalidate || path.Base(name) == ".gitignore"
 					}

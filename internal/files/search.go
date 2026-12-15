@@ -205,7 +205,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (ContentSearch, 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, err := Parts(rel); err != nil {
+		if _, err := s.Parts(rel); err != nil {
 			return nil
 		}
 		if dir != "" && !strings.HasPrefix(rel, dir+"/") {

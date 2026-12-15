@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir, devNull } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:net';
@@ -82,4 +82,26 @@ test('pushes a changed HEAD into the History view', async ({ page }) => {
   const started = Date.now(); git('commit', '--allow-empty', '-qm', 'Pushed history update');
   await expect(page.locator('#history-tree .history-list')).toContainText('Pushed history update', { timeout: 1000 });
   expect(Date.now() - started).toBeLessThan(1000);
+});
+
+test('hides nested worktrees and shows their container only while it has other entries', async ({ page }) => {
+  const folder = join(directory, '.worktrees');
+  await mkdir(join(folder, 'review'), { recursive: true });
+  await openWatching(page, '?path=README.md');
+  await expect(page.locator('#tree a[data-node-path="README.md"]')).toBeVisible();
+  const container = page.locator('#tree details[data-path=".worktrees"]');
+  await expect(container).toBeVisible();
+  git('worktree', 'add', '-q', '--detach', join(folder, 'review'), 'HEAD');
+  await expect(container).toHaveCount(0);
+  await writeFile(join(folder, 'notes.md'), '# Shared notes\n');
+  await container.locator('summary').click();
+  await expect(container.locator('a[data-node-path=".worktrees/notes.md"]')).toBeVisible();
+  await expect(container.locator('details')).toHaveCount(0);
+  await page.locator('#search').fill('README.md');
+  await expect(page.locator('#tree .search-results a')).toHaveCount(1);
+  await page.locator('#search').fill('');
+  await rm(join(folder, 'notes.md'));
+  await expect(container).toHaveCount(0);
+  git('worktree', 'remove', join(folder, 'review'));
+  await expect(container).toBeVisible();
 });

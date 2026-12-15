@@ -351,6 +351,7 @@ See the [security policy](SECURITY.md) for private vulnerability reporting.
 ## Limits and refresh behavior
 
 - `.git`, `node_modules`, and `.venv` are excluded from browsing; other dotfiles are visible.
+- When Git is available, Markport excludes other worktrees of the same repository nested under the browsing root from Files, search, Git views, and direct links. A folder containing only those worktrees is hidden. To browse one separately, run `markport .worktrees/feature-a` with its path.
 - Symbolic links, Windows junctions, and special files such as FIFOs are not read.
 - Text files are limited to 10 MiB and images to 32 MiB. Binary or unreadable files show an error for that file only.
 - Folders load when opened, 200 entries at a time. File search covers all browsable files and shows the top 100 matches.
