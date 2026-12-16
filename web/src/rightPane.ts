@@ -217,7 +217,7 @@ export function createRightPane(deps: RightPaneOptions) {
         const diff = await getGit<DiffReply>(`/api/git/diff?path=${encodeURIComponent(path)}${base ? `&base=${encodeURIComponent(base)}` : ''}`);
         if (request !== rightRequest || path !== rightSelected() || fileView(new URL(location.href), 'right') !== mode) return;
         const key = JSON.stringify(diff);
-        if (rightShownKey !== key || rightContent.dataset.kind !== 'diff') { const scroll = rightPane.scrollTop; rightContent.dataset.kind = 'diff'; renderDiff(rightContent, diff); rightShownKey = key; rightPane.scrollTop = scroll; }
+        if (rightShownKey !== key || rightContent.dataset.kind !== 'diff') { const scroll = rightPane.scrollTop; rightContent.dataset.kind = 'diff'; renderDiff(rightContent, diff, true); rightShownKey = key; rightPane.scrollTop = scroll; }
         showRightTitle(path, 'diff'); rightShownPath = path; rightTag = '';
         rightDownload.hidden = true; rightPrint.hidden = true; rightOpenPDF.hidden = true; rightInteractive.hidden = true; rightOutline.hidden = true; rightContents.hidden = true;
         if (pendingRightScroll !== undefined) { rightPane.scrollTop = pendingRightScroll; pendingRightScroll = undefined; }

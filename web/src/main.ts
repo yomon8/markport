@@ -164,8 +164,17 @@ const tabTitle = new TabTitle(tabTitleButton, (path, branch, rootId) => {
 void tabTitle.reload();
 const main = document.querySelector<HTMLElement>('#main')!;
 const rightPane = document.querySelector<HTMLElement>('#right-pane')!;
+const rightTitle = document.querySelector<HTMLElement>('#right-title')!;
+// The copy toolbar sticks below its pane title, which can wrap in split view.
+const diffTitleObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    target.parentElement?.style.setProperty('--diff-title-height', `${target.getBoundingClientRect().height}px`);
+  }
+}) : undefined;
+diffTitleObserver?.observe(title, { box: 'border-box' });
+diffTitleObserver?.observe(rightTitle, { box: 'border-box' });
 const readingFocus = createReadingFocus(app, main, rightPane, () => activePane.current());
-const activePane = createActivePane({ left: main, right: rightPane, leftTitle: title, rightTitle: document.querySelector<HTMLElement>('#right-title')!, onChange: () => { void syncSelectedFile(); } });
+const activePane = createActivePane({ left: main, right: rightPane, leftTitle: title, rightTitle, onChange: () => { void syncSelectedFile(); } });
 let fileSelectionVersion = 0;
 const splitResize = createSplitResize({ container: layout, left: main, right: rightPane, handle: document.querySelector<HTMLElement>('#split-resize')!, storageKey: 'markport-file-split-ratio', horizontal: () => window.innerWidth > 700 });
 const rightContent = document.querySelector<HTMLElement>('#right-content')!;
@@ -609,7 +618,7 @@ async function refreshLoop({ revision: current, foreground }: { revision: number
       const diff = fileReply.value as DiffReply;
       const displayKey = `${diff.kind}\n${diff.patch}`;
       if (displayedHTML !== displayKey) {
-        content.dataset.kind = 'diff'; renderDiff(content, diff); displayedHTML = displayKey;
+        content.dataset.kind = 'diff'; renderDiff(content, diff, true); displayedHTML = displayKey;
         outline.hidden = true; showTitle(path, 'diff');
         restoreViewScroll();
       }
@@ -865,4 +874,4 @@ updateBrand();
 status(liveMessage, 'ok');
 requestRefresh();
 availability.start();
-window.addEventListener('pagehide', () => { disposeGlobalShortcuts(); sidebarControls.dispose(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); recentFiles.dispose(); tabTitle.dispose(); availability.dispose(); serverInfo.dispose(); });
+window.addEventListener('pagehide', () => { diffTitleObserver?.disconnect(); disposeGlobalShortcuts(); sidebarControls.dispose(); headerMenuLifetime.abort(); view.dispose(); changesView.dispose(); rightController.dispose(); preview.dispose(); outlineController.dispose(); decoration.dispose(); contentWidth.dispose(); activePane.dispose(); splitResize.dispose(); printView.close(); pasteEditor?.dispose(); refresh.dispose(); fileSearch.dispose(); recentFiles.dispose(); tabTitle.dispose(); availability.dispose(); serverInfo.dispose(); });

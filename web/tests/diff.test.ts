@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
+import * as clipboard from '../src/clipboard';
 import { gitStatusIndicator, renderChanges, renderDiff, reviewButton, summarizeChanges, type Change, type ChangesReply } from '../src/diff';
 
 const changes: Change[] = [
@@ -115,5 +116,71 @@ describe('changes overview', () => {
     expect(addedRows[2].querySelector('.diff-inline-add')).toBeNull();
     expect(deletedRows[3].querySelector('.diff-inline-del')).toBeNull();
     expect(addedRows[3].querySelector('.diff-inline-add')).toBeNull();
+  });
+});
+
+describe('diff line references', () => {
+  const patch = [
+    '--- a/file.txt',
+    '+++ b/file.txt',
+    '@@ -8,4 +10,3 @@',
+    ' leading context',
+    '--- old content beginning with dashes',
+    '-second deleted line',
+    '+++ new content beginning with pluses',
+    ' trailing context',
+    '@@ -29 +30 @@',
+    '-old',
+    '+new',
+    '\\ No newline at end of file',
+  ].join('\n');
+
+  it('copies single lines and reversed ranges using the working file numbers', () => {
+    const copyText = vi.spyOn(clipboard, 'copyText').mockResolvedValue(true);
+    try {
+      const target = document.createElement('div');
+      const path = 'docs/手順 file.txt';
+      renderDiff(target, { path, kind: 'text', patch }, true);
+      const lines = [...target.querySelectorAll<HTMLButtonElement>('.diff-line-button')];
+      const copy = target.querySelector<HTMLButtonElement>('[aria-label="Copy line reference"]')!;
+      expect(lines.map((button) => button.textContent)).toEqual(['10', '11', '12', '30']);
+      expect(target.querySelectorAll('.diff-deleted').length).toBe(3);
+      expect(copy.hidden).toBe(true);
+
+      lines[3].click();
+      copy.click();
+      expect(copyText).toHaveBeenLastCalledWith(`${path}#L30`);
+      lines[0].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+      expect(target.querySelectorAll('.diff-line-selected')).toHaveLength(4);
+      expect(target.querySelectorAll('.diff-deleted.diff-line-selected, .diff-hunk.diff-line-selected')).toHaveLength(0);
+      copy.click();
+      expect(copyText).toHaveBeenLastCalledWith(`${path}#L10-30`);
+
+      lines[2].dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+      copy.click();
+      expect(copyText).toHaveBeenLastCalledWith(`${path}#L12-30`);
+      lines[1].click();
+      expect(target.querySelectorAll('.diff-line-selected')).toHaveLength(1);
+      copy.click();
+      expect(copyText).toHaveBeenLastCalledWith(`${path}#L11`);
+      copy.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(target.querySelectorAll('.diff-line-selected')).toHaveLength(0);
+      expect(copy.hidden).toBe(true);
+    } finally {
+      copyText.mockRestore();
+    }
+  });
+
+  it('only offers selection for working diffs with current line numbers', () => {
+    const target = document.createElement('div');
+    renderDiff(target, { path: 'history.txt', kind: 'text', patch });
+    expect(target.querySelector('.diff-line-toolbar, .diff-line-button')).toBeNull();
+    renderDiff(target, { path: 'deleted.txt', kind: 'text', patch: '@@ -1 +0,0 @@\n-deleted' }, true);
+    expect(target.querySelector('.diff-line-toolbar, .diff-line-button')).toBeNull();
+    expect(target.querySelector('.diff-deleted .diff-number')?.textContent).toBe('1');
+    for (const kind of ['binary', 'text'] as const) {
+      renderDiff(target, { path: 'file.txt', kind, patch: '' }, true);
+      expect(target.querySelector('.diff-line-toolbar, .diff-line-button')).toBeNull();
+    }
   });
 });

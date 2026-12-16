@@ -427,6 +427,21 @@
   margin: 0;
 }
 
+.server-info-switch-all {
+  margin-bottom: 12px;
+}
+
+.server-info-switch-list {
+  max-height: min(40vh, 18rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 24px;
+}
+
+.server-info-switch-list li + li {
+  margin-top: 8px;
+}
+
 .server-info-version-offer {
   margin-top: 6px;
 }

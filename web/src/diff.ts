@@ -1,3 +1,6 @@
+import { copyWithFeedback, resetCopyButton } from './copyControls';
+import { createToolButton } from './toolButtons';
+
 export type Staging = 'staged' | 'unstaged' | 'mixed' | 'untracked' | 'conflicted' | 'clean';
 export type Change = { path: string; status: 'added' | 'modified' | 'deleted'; revision: string; added?: number | null; deleted?: number | null; staging?: Staging; gitStatuses?: string[] };
 export type ChangesReply = { available: boolean; reason?: 'git_unavailable' | 'not_repository'; rootId?: string; base?: string; commit?: string; changes: Change[] };
@@ -260,7 +263,85 @@ function appendInlineDiff(code: HTMLElement, prefix: string, segments: InlineSeg
   }
 }
 
-export function renderDiff(target: HTMLElement, reply: DiffReply): void {
+type SelectableDiffLine = { number: number; row: HTMLElement; button: HTMLButtonElement };
+
+function selectableDiff(frame: HTMLElement, path: string, lines: SelectableDiffLine[]): HTMLElement {
+  const section = document.createElement('div');
+  const toolbar = document.createElement('div'); toolbar.className = 'diff-line-toolbar';
+  const status = document.createElement('span'); status.setAttribute('role', 'status');
+  const copyLabel = 'Copy line reference';
+  const copy = createToolButton('copy', copyLabel);
+  toolbar.append(status, copy);
+  section.append(toolbar, frame);
+
+  const instructions = 'Select a current line number. Shift-click to select a range.';
+  let anchor = -1;
+  let start = 0;
+  let end = -1;
+  let focused = 0;
+  let reference = '';
+  lines[0].button.tabIndex = 0;
+  status.textContent = instructions;
+  copy.hidden = true;
+
+  function focusLine(index: number, preventScroll = false): void {
+    lines[focused].button.tabIndex = -1;
+    focused = index;
+    lines[focused].button.tabIndex = 0;
+    lines[focused].button.focus({ preventScroll });
+  }
+
+  function markLine(index: number, selected: boolean): void {
+    const { row, button } = lines[index];
+    row.classList.toggle('diff-line-selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+
+  function updateSelection(first: number, last: number): void {
+    for (let index = start; index <= end; index++) {
+      if (index < first || index > last) markLine(index, false);
+    }
+    for (let index = first; index <= last; index++) {
+      if (index < start || index > end) markLine(index, true);
+    }
+    start = first;
+    end = last;
+    const range = first > last ? '' : `L${lines[first].number}${first === last ? '' : `-${lines[last].number}`}`;
+    reference = range ? `${path}#${range}` : '';
+    resetCopyButton(copy, copyLabel);
+    copy.hidden = !range;
+    status.textContent = range ? `Selected ${range}` : instructions;
+  }
+
+  frame.addEventListener('click', (event) => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('.diff-line-button');
+    if (!button) return;
+    const index = Number(button.dataset.lineIndex);
+    if (!event.shiftKey || anchor < 0) anchor = index;
+    focusLine(index, true);
+    updateSelection(Math.min(anchor, index), Math.max(anchor, index));
+  });
+  section.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && end >= 0) {
+      event.preventDefault();
+      if (event.target === copy) focusLine(focused, true);
+      anchor = -1;
+      updateSelection(0, -1);
+    }
+    if (event.target !== lines[focused].button) return;
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+    if (step && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      focusLine(Math.min(lines.length - 1, Math.max(0, focused + step)));
+    }
+  });
+  copy.addEventListener('click', () => {
+    if (reference) copyWithFeedback(copy, reference, copyLabel);
+  });
+  return section;
+}
+
+export function renderDiff(target: HTMLElement, reply: DiffReply, selectCurrentLines = false): void {
   target.replaceChildren();
   if (reply.kind === 'binary') {
     const message = document.createElement('p'); message.className = 'hint'; message.textContent = 'This binary file has changed. A line-by-line diff is unavailable.';
@@ -274,17 +355,22 @@ export function renderDiff(target: HTMLElement, reply: DiffReply): void {
   type ParsedRow = { kind: 'hunk' | 'added' | 'deleted' | 'context' | 'meta'; oldNumber: string; newNumber: string; line: string; segments?: InlineSegment[] };
   const rows: ParsedRow[] = [];
   let oldLine = 0; let newLine = 0;
+  let oldRemaining = 0; let newRemaining = 0;
   for (const line of reply.patch.split('\n')) {
     if (!line && rows.length) continue;
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (hunk) {
-      oldLine = Number(hunk[1]); newLine = Number(hunk[2]);
+      oldLine = Number(hunk[1]); newLine = Number(hunk[3]);
+      oldRemaining = Number(hunk[2] ?? 1); newRemaining = Number(hunk[4] ?? 1);
       rows.push({ kind: 'hunk', oldNumber: '', newNumber: '', line });
-    } else if (line.startsWith('+') && !line.startsWith('+++')) {
+    } else if (newRemaining > 0 && line.startsWith('+')) {
+      newRemaining--;
       rows.push({ kind: 'added', oldNumber: '', newNumber: String(newLine++), line });
-    } else if (line.startsWith('-') && !line.startsWith('---')) {
+    } else if (oldRemaining > 0 && line.startsWith('-')) {
+      oldRemaining--;
       rows.push({ kind: 'deleted', oldNumber: String(oldLine++), newNumber: '', line });
-    } else if (line.startsWith(' ')) {
+    } else if (oldRemaining > 0 && newRemaining > 0 && line.startsWith(' ')) {
+      oldRemaining--; newRemaining--;
       rows.push({ kind: 'context', oldNumber: String(oldLine++), newNumber: String(newLine++), line });
     } else {
       rows.push({ kind: 'meta', oldNumber: '', newNumber: '', line });
@@ -309,10 +395,23 @@ export function renderDiff(target: HTMLElement, reply: DiffReply): void {
       }
     }
   }
+  const selectableLines: SelectableDiffLine[] = [];
   for (const parsed of rows) {
     const row = document.createElement('div'); row.className = `diff-row diff-${parsed.kind}`;
     const oldNumber = document.createElement('span'); oldNumber.className = 'diff-number'; oldNumber.textContent = parsed.oldNumber;
-    const newNumber = document.createElement('span'); newNumber.className = 'diff-number'; newNumber.textContent = parsed.newNumber;
+    let newNumber: HTMLElement;
+    if (selectCurrentLines && parsed.newNumber) {
+      const button = document.createElement('button'); button.type = 'button'; button.tabIndex = -1;
+      button.className = 'diff-line-button';
+      button.dataset.lineIndex = String(selectableLines.length);
+      button.setAttribute('aria-label', `Current line ${parsed.newNumber}`);
+      button.setAttribute('aria-pressed', 'false');
+      selectableLines.push({ number: Number(parsed.newNumber), row, button });
+      newNumber = button;
+    } else {
+      newNumber = document.createElement('span');
+    }
+    newNumber.classList.add('diff-number'); newNumber.textContent = parsed.newNumber;
     const code = document.createElement('span'); code.className = 'diff-code';
     if (parsed.segments) {
       appendInlineDiff(code, parsed.line[0], parsed.segments, parsed.kind === 'deleted' ? 'diff-inline-del' : 'diff-inline-add');
@@ -321,5 +420,5 @@ export function renderDiff(target: HTMLElement, reply: DiffReply): void {
     }
     row.append(oldNumber, newNumber, code); frame.append(row);
   }
-  target.append(frame);
+  target.append(selectableLines.length ? selectableDiff(frame, reply.path, selectableLines) : frame);
 }
