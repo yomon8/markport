@@ -300,6 +300,28 @@ article[data-kind="diff"] {
   cursor: default;
 }
 
+.diff-line-toolbar {
+  position: sticky;
+  top: var(--diff-title-height, var(--titlebar-h));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px 7px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.diff-line-toolbar + .diff-frame {
+  border-top: 0;
+  border-radius: 0 0 7px 7px;
+}
+
 .diff-frame {
   max-width: 100%;
   overflow: auto;
@@ -321,6 +343,29 @@ article[data-kind="diff"] {
   color: var(--text-muted);
   user-select: none;
   border-right: 1px solid var(--border);
+}
+
+button.diff-line-button {
+  border-width: 0 1px 0 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  scroll-margin-top: calc(var(--diff-title-height, var(--titlebar-h)) + 42px);
+}
+
+button.diff-line-button:hover {
+  background: var(--hover);
+  text-decoration: underline;
+}
+
+.diff-row.diff-line-selected {
+  background: var(--line-highlight-bg);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+button.diff-line-button[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .diff-code {

@@ -41,6 +41,74 @@ test.afterAll(async () => {
   if (directory) await rm(directory, { recursive: true, force: true }); if (cache) await rm(cache, { recursive: true, force: true });
 });
 
+test('copies working diff references and keeps selection independent across split panes and refreshes', async ({ page, context }, testInfo) => {
+  const leftPath = 'range 日本語.txt';
+  const rightPath = 'range-right.txt';
+  const leftFile = join(directory, leftPath);
+  const rightFile = join(directory, rightPath);
+  const contents = Array.from({ length: 140 }, (_, index) => `Current file line ${index + 1}\n`).join('');
+  try {
+    await writeFile(leftFile, contents);
+    await writeFile(rightFile, contents);
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.setViewportSize({ width: 1440, height: 800 });
+    const params = new URLSearchParams({ path: leftPath, view: 'diff', right: rightPath, 'right-view': 'diff' });
+    await page.goto(`http://127.0.0.1:${port}/?${params}`);
+    const left = page.locator('#content');
+    const right = page.locator('#right-content');
+    const leftCopy = left.getByRole('button', { name: 'Copy line reference' });
+    const rightCopy = right.getByRole('button', { name: 'Copy line reference' });
+    const readClipboard = () => page.evaluate(() => navigator.clipboard.readText());
+
+    await left.getByRole('button', { name: 'Current line 10', exact: true }).click();
+    await left.getByRole('button', { name: 'Current line 15', exact: true }).click({ modifiers: ['Shift'] });
+    await expect(left.locator('.diff-line-selected')).toHaveCount(6);
+    const selectedColor = await left.locator('.diff-line-selected').first().evaluate((row) => getComputedStyle(row).backgroundColor);
+    const unselectedColor = await left.locator('.diff-added:not(.diff-line-selected)').first().evaluate((row) => getComputedStyle(row).backgroundColor);
+    expect(selectedColor).not.toBe(unselectedColor);
+    await page.locator('#main').evaluate((pane) => { pane.scrollTop = 1300; });
+    await expect(leftCopy).toBeInViewport();
+    await leftCopy.click();
+    await expect(leftCopy).toHaveAttribute('data-icon', 'check');
+    expect(await readClipboard()).toBe(`${leftPath}#L10-15`);
+
+    const rightFirst = right.getByRole('button', { name: 'Current line 1', exact: true });
+    const rightSecond = right.getByRole('button', { name: 'Current line 2', exact: true });
+    await rightFirst.focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('ArrowDown');
+    await expect(rightSecond).toBeFocused();
+    await page.keyboard.press('Shift+Enter');
+    await expect(right.locator('.diff-line-selected')).toHaveCount(2);
+    await rightCopy.click();
+    await expect(rightCopy).toHaveAttribute('data-icon', 'check');
+    expect(await readClipboard()).toBe(`${rightPath}#L1-2`);
+    await page.keyboard.press('Escape');
+    await expect(rightCopy).toBeHidden();
+    await expect(rightSecond).toBeFocused();
+    await expect(left.locator('.diff-line-selected')).toHaveCount(6);
+    await rightSecond.click();
+    await expect(rightCopy).toBeVisible();
+    expect(new URL(page.url()).hash).toBe('');
+    await page.locator('#main').evaluate((pane) => { pane.scrollTop = 0; });
+    await page.screenshot({ path: testInfo.outputPath('diff-line-reference.png') });
+
+    await writeFile(rightFile, `Inserted on the right\n${contents}`);
+    await expect(right.locator('.diff-code', { hasText: 'Inserted on the right' })).toBeVisible({ timeout: 15000 });
+    await expect(rightCopy).toBeHidden();
+    await expect(left.locator('.diff-line-selected')).toHaveCount(6);
+
+    await clickFileAction(page, '#file-title', 'Current');
+    await expect(left.locator('.diff-frame')).toHaveCount(0);
+    await clickFileAction(page, '#file-title', 'Diff');
+    await expect(left.getByRole('button', { name: 'Current line 10', exact: true })).toBeAttached();
+    await expect(leftCopy).toBeHidden();
+  } finally {
+    await rm(leftFile, { force: true });
+    await rm(rightFile, { force: true });
+  }
+});
+
 test('file history follows renames and opens historical Diff and Source with browser navigation', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 }); await page.goto(`http://127.0.0.1:${port}/?path=new.md`);
   await clickFileAction(page, '#file-title', 'History');
