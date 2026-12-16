@@ -414,3 +414,7 @@ make dist VERSION=v1.0.0   # 6 種類の実行ファイルと SHA-256 チェッ�
 Pull Request では Linux・macOS・Windows で CI を実行し、Linux では Chromium のブラウザテストも実行します。通常のブランチ push では CI を実行しません。`v*` タグを push すると、GitHub Actions が各 OS のビルドを検証してからそのタグのリリースを作成します。リリース前に `make test`、`make lint`、`make test-e2e VERSION=<tag>`、`make dist VERSION=<tag>` をローカルで確認することもできます。
 
 コミットメッセージは [Conventional Commits](https://www.conventionalcommits.org/ja/) に従います。
+
+## ライセンス
+
+Markport は [MIT ライセンス](LICENSE) のもとで配布されています。

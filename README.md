@@ -418,3 +418,7 @@ After `make setup`, you can run `make lint` on its own. Each relevant Make targe
 Pull requests run CI on Linux, macOS, and Windows, with Chromium browser tests on Linux; ordinary branch pushes do not run CI. Pushing a `v*` tag makes GitHub Actions validate each OS build and create a release for that tag. Before releasing, you can run `make test`, `make lint`, `make test-e2e VERSION=<tag>`, and `make dist VERSION=<tag>` locally.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/).
+
+## License
+
+Markport is licensed under the [MIT License](LICENSE).
