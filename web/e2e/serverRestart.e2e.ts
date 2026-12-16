@@ -62,12 +62,15 @@ test.beforeAll(async () => {
   }
 });
 
-test.afterAll(async () => {
-  await Promise.all(processes.map(async (server) => {
+test.afterEach(async () => {
+  await Promise.all(processes.splice(0).map(async (server) => {
     if (server.exitCode !== null || server.signalCode !== null) return;
     const stopped = new Promise((done) => server.once('exit', done));
     server.kill('SIGTERM'); await stopped;
   }));
+});
+
+test.afterAll(async () => {
   if (temp) await rm(temp, { recursive: true, force: true, maxRetries: 5 });
 });
 
@@ -133,6 +136,60 @@ test('switches another server and Current with an installed version through the 
   await page.getByRole('button', { name: 'Server info' }).click();
   await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
   await expect(info.getByText('No newer installed versions found.')).toBeVisible();
+});
+
+test('switches all eligible servers, including filtered rows, with Current last', async ({ page, request }) => {
+  const names = ['batch-current', 'batch-first', 'batch-second', 'batch-up-to-date', 'batch-dev'];
+  const servers = await Promise.all(names.map(async (name, index) => {
+    const root = join(temp, name);
+    const install = join(temp, name + '-install');
+    await mkdir(root); await mkdir(install);
+    await writeFile(join(root, 'README.md'), `# ${name}\n`);
+    const path = join(install, binary);
+    const version = index < 3 ? oldVersion : index === 3 ? newVersion : 'dev';
+    await copyFile(join(temp, version, binary), path);
+    return { ...await launch(path, root, index === 0), path, root, version };
+  }));
+  const [current] = servers;
+  await Promise.all(servers.slice(0, 3).map(({ path }) => replaceInstalled(path, join(temp, newVersion, binary))));
+
+  const initial = await (await request.get(current.url + 'api/info')).json() as {
+    instances: { rootPath: string; restartId?: string }[];
+  };
+  const starts: string[] = [];
+  page.on('request', (req) => {
+    if (new URL(req.url()).pathname !== '/api/server-restart') return;
+    const body = req.postDataJSON() as { action: string; target: string };
+    if (body.action === 'start') starts.push(body.target);
+  });
+  const currentPage = current.url + '?path=README.md';
+  await page.goto(currentPage);
+  await openAppSettings(page);
+  await page.getByRole('button', { name: 'Server info' }).click();
+  const info = page.getByRole('dialog', { name: 'Server info' });
+  await info.getByRole('searchbox').fill('batch-first');
+  const all = info.getByRole('button', { name: 'Switch all (3)…' });
+  await all.click();
+  const confirmation = info.getByRole('region', { name: 'Switch all versions' });
+  const targets = confirmation.getByRole('listitem');
+  await expect(targets).toHaveCount(3);
+  await expect(targets.nth(0)).toContainText('batch-first');
+  await expect(targets.nth(1)).toContainText('batch-second');
+  await expect(targets.nth(2)).toContainText('Current');
+  await confirmation.getByRole('button', { name: 'Restart and switch all' }).click();
+  await expect(info.getByText('3 succeeded, 0 failed', { exact: false })).toBeVisible();
+  await expect(info.getByRole('list', { name: 'Switch results' }).getByText('Switched to ' + newVersion)).toHaveCount(3);
+  expect(starts).toEqual([servers[1], servers[2], current].map(({ root }) =>
+    initial.instances.find(({ rootPath }) => rootPath === root)?.restartId));
+
+  for (const [index, server] of servers.entries()) {
+    const updated = await request.get(server.url + 'api/info');
+    expect(updated.ok()).toBe(true);
+    expect(await updated.json()).toMatchObject({ rootPath: server.root, version: index < 3 ? newVersion : server.version });
+  }
+  await info.getByRole('button', { name: 'Reload to use new version' }).click();
+  await expect(page).toHaveURL(currentPage);
+  await expect(page.locator('#content h1')).toHaveText('batch-current');
 });
 
 test('the normal LAN URL requires the terminal code once in the browser tab', async ({ page }) => {

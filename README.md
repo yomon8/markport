@@ -248,6 +248,8 @@ After you install a newer stable Markport at the same location, **Server info** 
 
 Development builds can manage other servers with `--manage-servers`, but only supported stable builds can be switched to a newer version. Restart development builds and older unsupported servers manually. If a replacement fails to start, Markport tries to resume the previous server. The original launcher stays attached to its terminal, where `Ctrl+C` still stops the server. To update the launcher itself, stop it and start Markport again.
 
+When two or more servers have an installed update, choose **Switch all (N)…**. Review the full list of eligible servers, including those hidden by the filter, then choose **Restart and switch all**. Markport switches them one at a time, with **Current** last, and shows each result. If an individual restart fails, the remaining servers are still attempted while management is authorized. Keep the browser tab open until the switches finish.
+
 ### Color themes
 
 Choose **App settings → Theme**.

@@ -35,7 +35,7 @@ export function saveRestartCode(id: string, code?: string): void {
 }
 
 export class RestartRequestError extends Error {
-  constructor(message: string, readonly denied: boolean) { super(message); }
+  constructor(message: string, readonly denied: boolean, readonly outcomeUnknown = false) { super(message); }
 }
 
 export async function requestRestart(code: string | undefined, request: RestartRequest, signal: AbortSignal): Promise<RestartReply> {
@@ -79,7 +79,12 @@ export async function confirmRestart(code: string | undefined, target: string, v
     try {
       const result = await requestRestart(code, { action: 'status', operation }, AbortSignal.any([signal, AbortSignal.timeout(2_000)]));
       if (result.state !== 'pending' && result.state !== 'unknown') return result;
-    } catch { /* A Current handoff can temporarily make the HTTP endpoint unavailable. */ }
+    } catch (error) {
+      if (error instanceof RestartRequestError && error.denied) {
+        throw new RestartRequestError(error.message, true, true);
+      }
+      // A Current handoff can temporarily make the HTTP endpoint unavailable.
+    }
   }
   return { state: 'unknown', message: 'Could not verify the restart. Check Server info or the Markport terminal.' };
 }

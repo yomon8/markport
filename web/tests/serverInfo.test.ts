@@ -20,6 +20,122 @@ beforeEach(() => {
 });
 afterEach(() => { controller.dispose(); vi.unstubAllGlobals(); });
 
+describe('switch all server versions', () => {
+  const managementId = 'a'.repeat(32);
+  const code = 'a'.repeat(16);
+  const current = { rootPath: '/current', version: 'v1.0.0', url: 'http://127.0.0.1:4000/', current: true, restartId: '1'.repeat(32) };
+  const first = { rootPath: '/first', version: 'v1.0.0', url: 'http://127.0.0.1:5000/', current: false, restartId: '2'.repeat(32) };
+  const second = { rootPath: '/second', version: 'v1.0.1', url: 'http://127.0.0.1:6000/', current: false, restartId: '3'.repeat(32) };
+  const instances = [current, first, second];
+  const all = () => dialog().querySelector<HTMLButtonElement>('.server-info-switch-all')!;
+  const results = () => dialog().querySelector<HTMLUListElement>('ul[aria-label="Switch results"]')!;
+  const offer = (target: string) => response({
+    state: 'available',
+    current: instances.find(({ restartId }) => restartId === target)?.version,
+    installed: target === second.restartId ? 'v1.2.0' : 'v1.1.0',
+  });
+  const setup = (
+    handle: (request: { action: string; target: string; version: string }, options?: RequestInit) => Response | Promise<Response>,
+    access?: 'local' | 'code',
+  ) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => url === '/api/info'
+      ? response({ ...info, instances, management: access ? { id: managementId, access } : undefined })
+      : handle(JSON.parse(options?.body as string), options)));
+    controller.open();
+    return flush();
+  };
+
+  it.each([0, 1, 2])('waits for all checks and shows the button with %i eligible servers', async (eligible) => {
+    let finish!: (value: Response) => void;
+    const lastCheck = new Promise<Response>((resolve) => { finish = resolve; });
+    await setup(({ target }) => target === second.restartId ? lastCheck
+      : instances.slice(0, eligible).some(({ restartId }) => restartId === target) ? offer(target) : response({ state: 'unavailable' }), 'local');
+    expect(all().hidden).toBe(true);
+    finish(response({ state: 'unavailable' }));
+    await flush();
+    expect(all().hidden).toBe(eligible < 2);
+    if (eligible === 2) expect(all().textContent).toBe('Switch all (2)…');
+  });
+
+  it('shows no management action on a read-only or saved server list', async () => {
+    const handle = vi.fn();
+    await setup(handle);
+    expect(all().hidden).toBe(true);
+    controller.setSavedOnly(true);
+    expect(all().hidden).toBe(true);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('confirms all eligible servers, runs them in order through a dialog close, and reports partial results', async () => {
+    let finish!: (value: Response) => void;
+    const firstRestart = new Promise<Response>((resolve) => { finish = resolve; });
+    const starts: string[][] = [];
+    await setup(({ action, target, version }) => {
+      if (action === 'check') return offer(target);
+      starts.push([target, version]);
+      if (target === first.restartId) return firstRestart;
+      if (target === second.restartId) return response({ state: 'unknown', message: 'Could not verify the restart.' });
+      return response({ state: 'succeeded', installed: version });
+    }, 'local');
+    const filter = searchFilter();
+    filter.value = 'first'; filter.dispatchEvent(new Event('input'));
+    expect(dialog().querySelectorAll('#server-info-list li')).toHaveLength(1);
+    all().click();
+    const targets = [...dialog().querySelectorAll('ol li')].map((row) => row.textContent);
+    expect(targets).toEqual([
+      '/first · http://127.0.0.1:5000/ · v1.0.0 → v1.1.0',
+      '/second · http://127.0.0.1:6000/ · v1.0.1 → v1.2.0',
+      '/current · http://127.0.0.1:4000/ · v1.0.0 → v1.1.0 · Current',
+    ]);
+    click('Cancel');
+    expect(document.activeElement).toBe(all());
+    expect(starts).toHaveLength(0);
+    all().click(); click('Restart and switch all');
+    expect(all().disabled).toBe(true);
+    expect(action('Switch version…').disabled).toBe(true);
+    all().click(); click('Restart and switch all');
+    expect(starts).toEqual([[first.restartId, 'v1.1.0']]);
+
+    click('Close'); controller.open(); await flush();
+    expect(all().disabled).toBe(true);
+    expect(results().textContent).toContain('Restarting…');
+    finish(response({ state: 'failed', message: 'The previous version resumed.' }));
+    await flush();
+    expect(starts).toEqual([[first.restartId, 'v1.1.0'], [second.restartId, 'v1.2.0'], [current.restartId, 'v1.1.0']]);
+    expect([...results().children].map((row) => row.lastElementChild?.textContent)).toEqual([
+      'Failed. The previous version resumed.', 'Could not verify the restart.', 'Switched to v1.1.0',
+    ]);
+    expect(dialog().textContent).toContain('1 succeeded, 1 failed, 1 unverified, 0 not started.');
+    expect(document.activeElement).toBe(action('Reload to use new version'));
+  });
+
+  it.each(['start', 'status'])('stops remaining switches if LAN authorization expires during %s', async (deniedAction) => {
+    const starts = vi.fn();
+    await setup(({ action, target }, options) => {
+      expect(new Headers(options?.headers).get('X-Markport-Control')).toBe(code);
+      if (action === 'authorize') return response({ state: 'authorized' });
+      if (action === 'check') return offer(target);
+      if (action === 'start') starts(target);
+      return action === deniedAction ? new Response('', { status: 403 }) : response({ state: 'pending' });
+    }, 'code');
+    expect(all().hidden).toBe(true);
+    dialog().querySelector<HTMLInputElement>('#server-info-management-code')!.value = code;
+    click('Unlock'); await flush();
+    expect(all().hidden).toBe(false);
+    all().click(); click('Restart and switch all');
+    const counts = deniedAction === 'status' ? '0 failed, 1 unverified' : '1 failed, 0 unverified';
+    await vi.waitFor(() => expect(dialog().textContent).toContain(`0 succeeded, ${counts}, 2 not started.`));
+    expect(starts).toHaveBeenCalledExactlyOnceWith(first.restartId);
+    const status = [...results().children].map((row) => row.lastElementChild?.textContent);
+    expect(status[0]).toContain('Server management was not authorized.');
+    expect(status.slice(1)).toEqual([
+      'Not started', 'Not started',
+    ]);
+    expect(dialog().querySelector('form')?.hidden).toBe(false);
+    expect(all().hidden).toBe(true);
+  });
+});
+
 describe('server info', () => {
   it('loads on demand and displays paths as text with the browser connection URL', async () => {
     const fetch = vi.fn(async () => response()); vi.stubGlobal('fetch', fetch);
