@@ -12,7 +12,6 @@ function config(container: HTMLElement, print: boolean): MermaidConfig {
   const fontFamily = (container.ownerDocument.defaultView ?? window).getComputedStyle(root).fontFamily || 'system-ui, sans-serif';
   const common: MermaidConfig = {
     securityLevel: 'strict', startOnLoad: false, fontFamily, fontSize: 16,
-    look: 'classic',
     flowchart: { nodeSpacing: 48, rankSpacing: 64, padding: 16, diagramPadding: 12, curve: 'rounded' },
     gantt: { fontSize: 16, sectionFontSize: 16 },
   };

@@ -93,8 +93,8 @@ test('renders Japanese diagrams and author styles across diagram families', asyn
     const authored = page.locator('#content .diagram-image').last();
     await expect(authored.locator('.node > rect').first()).toHaveCSS('fill', 'rgb(255, 221, 136)');
     await expect(authored.locator('.node > rect').last()).toHaveCSS('fill', 'rgb(221, 255, 221)');
-    await expect(authored.locator('path.flowchart-link')).toHaveCSS('stroke', 'rgb(204, 51, 102)');
-    const label = page.locator('#content .diagram-image .nodeLabel').first();
+    await expect(authored.locator('.flowchart-link > path:not(.marker)')).toHaveCSS('stroke', 'rgb(204, 51, 102)');
+    const label = page.locator('#content .diagram-image .node > text').first();
     await expect(label).toHaveCSS('font-size', '16px');
     await expect(label).toHaveCSS('font-family', await page.locator('html').evaluate((root) => getComputedStyle(root).fontFamily));
     const mutedColor = await page.locator('html').evaluate((root) => {
@@ -103,14 +103,14 @@ test('renders Japanese diagrams and author styles across diagram families', asyn
     });
     await expect(page.locator('#content .diagram-image').nth(6).locator('path').first()).toHaveCSS('stroke', mutedColor);
     await expect(page.locator('#content .diagram-image').nth(5).locator('.taskText').first()).toHaveCSS('font-size', '16px');
-    const clippedLabels = await page.locator('#content .diagram-image').first().evaluate((image) => [...image.querySelectorAll('.node')].filter((node) => {
-      const shape = node.querySelector<SVGGraphicsElement>(':scope > .label-container');
-      const label = node.querySelector<SVGGraphicsElement>('.label');
-      if (!shape || !label) return false;
+    const labelsOutsideNodes = await page.locator('#content .diagram-image').first().evaluate((image) => [...image.querySelectorAll('.node')].filter((node) => {
+      const shape = node.querySelector<SVGGraphicsElement>(':scope > :is(rect, path, polygon, circle, ellipse)');
+      const label = node.querySelector<SVGGraphicsElement>(':scope > text');
+      if (!shape || !label) return true;
       const outer = shape.getBoundingClientRect(); const inner = label.getBoundingClientRect();
       return inner.left < outer.left - 1 || inner.right > outer.right + 1 || inner.top < outer.top - 1 || inner.bottom > outer.bottom + 1;
     }).length);
-    expect(clippedLabels).toBe(0);
+    expect(labelsOutsideNodes).toBe(0);
     await page.screenshot({ path: testInfo.outputPath(`mermaid-${theme.toLowerCase()}.png`), fullPage: true });
     for (const [index, diagram] of (await page.locator('#content [data-mermaid]').all()).entries()) {
       await diagram.screenshot({ path: testInfo.outputPath(`mermaid-${theme.toLowerCase()}-${index + 1}.png`) });
@@ -127,13 +127,13 @@ for (const width of [1280, 390, 320]) {
     for (const pane of ['#content', '#right-content']) {
       const diagram = page.locator(`${pane} .diagram-image`);
       await expect(diagram.locator('svg')).toBeVisible();
-      await expect(diagram.locator('.nodeLabel').first()).toHaveCSS('font-size', '16px');
+      await expect(diagram.locator('.node > text').first()).toHaveCSS('font-size', '16px');
       await expect(page.locator(`${pane} [data-mermaid]`)).toHaveCSS('padding', '16px');
       await expect(page.locator(`${pane} [data-mermaid]`)).toHaveCSS('border-radius', '12px');
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.locator('#content [data-diagram-action=expand]').click();
-    await expect(page.locator('#overlay-content .nodeLabel').first()).toHaveCSS('font-size', '16px');
+    await expect(page.locator('#overlay-content .node > text').first()).toHaveCSS('font-size', '16px');
     await page.keyboard.press('Escape');
     if (!(await page.locator('#paste-toggle').isVisible())) await page.getByRole('button', { name: 'App settings' }).click();
     await page.locator('#paste-toggle').click();
