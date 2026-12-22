@@ -41,6 +41,7 @@ Markport is a local, read-only Markdown viewer that opens a folder in your brows
 
 - [Install](#install)
 - [Quick start](#quick-start)
+- [Configuration file](#configuration-file)
 - [Using Markport](#using-markport)
 - [Updating](#updating)
 - [LAN access and security](#lan-access-and-security)
@@ -95,6 +96,9 @@ Open the `http://127.0.0.1:3000/` URL printed at startup. Omit the directory to 
 | `--auto-port` | Let the OS assign an available port. Cannot be combined with `--port`. |
 | `--title TEXT` | Fixed browser tab title. See [Browser tab title](#browser-tab-title). |
 | `--manage-servers` | Enable switching to an installed version from this server’s [Server info](#restart-a-server-with-an-installed-update). |
+| `--config PATH` | Load only the specified TOML file. |
+| `--no-config` | Skip the configuration file. |
+| `--no-manage-servers` | Disable server management enabled by the file. |
 | `--help` | Show usage. |
 | `--version` | Show the version. |
 | `--list-servers` | List running Markport servers for this OS user on this host. |
@@ -109,6 +113,36 @@ To start without choosing a port, use `--auto-port` and open the URL printed at 
 markport ./notes --auto-port
 markport ./notes --lan --auto-port
 ```
+
+## Configuration file
+
+At startup Markport reads `~/.config/markport/config.toml` if present. On Linux, macOS and Windows, an absolute `XDG_CONFIG_HOME` selects `$XDG_CONFIG_HOME/markport/config.toml` instead. Markport never searches the browsing directory for settings.
+
+Copy the [example file](config.example.toml) or specify just the keys you need.
+
+```toml
+[server]
+auto_port = true
+title = "My Notes"
+
+[ui]
+theme = "nord"
+content_width = "wide"
+wrap_code = true
+wrap_tables = true
+```
+
+```sh
+markport ./notes
+markport ./notes --config ./work.toml --port 8080
+markport ./notes --no-config
+```
+
+- `--config PATH` selects a single file. Relative paths start at the working directory. This option conflicts with `--no-config`.
+- Startup arguments override file values, which override built-in defaults. Use an IPv4 address for `host` and 1–65535 for `port`. Omit `port` when setting `auto_port = true`. Either `--port` or `--auto-port` replaces the file’s port selection. Use `--title=` to clear the startup title.
+- `host = "0.0.0.0"` enables LAN access and `manage_servers = true` enables server management on every launch. Use trusted files. Pass `--host 127.0.0.1 --no-manage-servers` to disable both for one run.
+- Saved browser preferences take precedence individually for theme ID, content width (`standard`, `wide`, `full`), code wrapping and table wrapping. Loading defaults does not save them in the browser. A saved tab title also overrides the startup title.
+- Missing explicit files, read errors, unknown keys and invalid values stop startup with exit code `2`. Changes apply on the next launch. Switching versions from Server info retains the original settings.
 
 ## Using Markport
 

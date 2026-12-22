@@ -41,6 +41,7 @@ Markport は、AI エージェントの出力をブラウザで確認する、�
 
 - [インストール](#インストール)
 - [クイックスタート](#クイックスタート)
+- [設定ファイル](#設定ファイル)
 - [使い方](#使い方)
 - [更新](#更新)
 - [LAN からのアクセスとセキュリティ](#lan-からのアクセスとセキュリティ)
@@ -95,6 +96,9 @@ markport ./notes
 | `--auto-port` | OS が空きポートを自動で割り当てる。`--port` とは併用不可 |
 | `--title TEXT` | ブラウザのタブタイトルを固定。[タブタイトル](#ブラウザのタブタイトル)を参照 |
 | `--manage-servers` | このサーバーの [Server info](#インストール済みの新版でサーバーを再起動する) から新版への切り替えを許可する |
+| `--config PATH` | 指定した TOML ファイルのみを読み込む |
+| `--no-config` | 設定ファイルを読み込まない |
+| `--no-manage-servers` | 設定ファイルで有効にしたサーバー管理を無効化する |
 | `--help` | 使い方を表示 |
 | `--version` | バージョンを表示 |
 | `--list-servers` | 同じマシン・同じ OS ユーザーの稼働中サーバーを一覧表示 |
@@ -109,6 +113,36 @@ markport ./notes
 markport ./notes --auto-port
 markport ./notes --lan --auto-port
 ```
+
+## 設定ファイル
+
+起動時に `~/.config/markport/config.toml` を自動で読み込みます。Linux・macOS・Windows ともに、`XDG_CONFIG_HOME` が絶対パスなら `$XDG_CONFIG_HOME/markport/config.toml` を使います。ファイルがなければ既定値で起動します。閲覧フォルダ内の設定は自動探索しません。
+
+[設定例](config.example.toml) をコピーするか、必要な項目だけ記述してください。
+
+```toml
+[server]
+auto_port = true
+title = "My Notes"
+
+[ui]
+theme = "nord"
+content_width = "wide"
+wrap_code = true
+wrap_tables = true
+```
+
+```sh
+markport ./notes
+markport ./notes --config ./work.toml --port 8080
+markport ./notes --no-config
+```
+
+- `--config PATH` は指定したファイルだけを読み込みます。相対パスの基準はコマンド実行時の作業ディレクトリです。`--no-config` とは併用できません。
+- 起動引数、ファイル、既定値の順に優先します。`host` は IPv4、`port` は 1〜65535 です。ファイル内で `port` と `auto_port = true` は併用できません。引数の `--port` と `--auto-port` はファイルのポート設定を置き換えます。`--title=` で起動時のタイトルを解除できます。
+- `host = "0.0.0.0"` は LAN 公開、`manage_servers = true` はサーバー管理を毎回有効にします。信頼できるファイルを使ってください。今回だけ無効にするには `--host 127.0.0.1 --no-manage-servers` を指定します。
+- テーマ ID と本文幅（`standard`、`wide`、`full`）、コードと表の折り返しは、ブラウザに保存した値を項目ごとに優先します。ファイルの初期値は自動保存しません。保存済みのタブタイトルも起動時のタイトルより優先します。
+- 明示したファイルがない場合や、読み込みエラー、未知のキー、不正な値がある場合は終了コード `2` で停止します。設定の変更は次回の起動で反映します。Server info でのバージョン切り替えでは起動時の設定を維持します。
 
 ## 使い方
 

@@ -82,3 +82,20 @@ it('batches table sizing, measures only visible headers on scroll and cancels st
     expect(intersections[1].disconnect).toHaveBeenCalledOnce();
   } finally { decoration.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
+
+it('applies delayed wrap defaults to rendered content and respects explicit false', () => {
+  localStorage.setItem('markport-wrap-tables', 'false');
+  document.body.innerHTML = '<main><header></header><article><pre>code</pre><table><tr><td>cell</td></tr></table></article></main>';
+  const content = document.querySelector('article')!;
+  const decoration = createContentDecoration({
+    content, rightContent: document.createElement('article'),
+    main: document.querySelector('main')!, title: document.querySelector('header')!,
+    tableOverlay: { open: vi.fn() }, getPath: () => 'note.md', getRightHash: () => '', onLineStart: vi.fn(),
+  });
+  decoration.decorateContent();
+  decoration.setDefaults(true, true);
+  expect(content.querySelector('.code-wrap-toggle')?.getAttribute('aria-pressed')).toBe('true');
+  expect(content.querySelector('.table-wrap-toggle')?.getAttribute('aria-pressed')).toBe('false');
+  expect(localStorage.getItem('markport-wrap-code')).toBeNull();
+  decoration.dispose();
+});

@@ -97,3 +97,14 @@ describe('Markdown width preference', () => {
     expect(document.documentElement.dataset.contentWidth).toBe('full');
   });
 });
+
+it('keeps a user selection over delayed defaults even without storage', () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked'); });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  controller = createContentWidth();
+  controller.setDefault('wide');
+  expect(document.documentElement.dataset.contentWidth).toBe('wide');
+  controller.cycle();
+  controller.setDefault('standard');
+  expect(document.documentElement.dataset.contentWidth).toBe('full');
+});

@@ -1,4 +1,5 @@
-type Config = { title: string; rootId: string; rootPath?: string; branch?: string };
+type UIDefaults = { theme?: string; contentWidth?: string; wrapCode?: boolean; wrapTables?: boolean };
+type Config = { ui?: UIDefaults; title: string; rootId: string; rootPath?: string; branch?: string };
 
 export class TabTitle {
   private config: Config | undefined;
@@ -17,7 +18,7 @@ export class TabTitle {
     this.readOverride(); this.apply();
   };
 
-  constructor(private readonly button: HTMLButtonElement, private readonly onContext?: (path: string, branch: string, rootId: string) => void) {
+  constructor(private readonly button: HTMLButtonElement, private readonly onContext?: (path: string, branch: string, rootId: string, ui: UIDefaults) => void) {
     this.dialog.id = 'tab-title-dialog'; this.dialog.setAttribute('aria-labelledby', 'tab-title-heading');
     const heading = document.createElement('h2'); heading.id = 'tab-title-heading'; heading.textContent = 'Tab title';
     const form = document.createElement('form');
@@ -61,7 +62,7 @@ export class TabTitle {
       const changed = config.rootId !== this.config?.rootId;
       const becameReady = !this.config;
       this.config = config;
-      this.onContext?.(config.rootPath ?? '', config.branch ?? '', config.rootId);
+      this.onContext?.(config.rootPath ?? '', config.branch ?? '', config.rootId, config.ui ?? {});
       if (changed) this.readOverride();
       this.message.textContent = ''; this.apply();
       this.updateControls(!this.dialog.open || becameReady || changed);
