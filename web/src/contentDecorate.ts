@@ -16,10 +16,16 @@ type DecorationOptions = {
 
 export function createContentDecoration(deps: DecorationOptions) {
   const { content, rightContent, main, title, tableOverlay } = deps;
-  let wrapCodeLines = false;
-  try { wrapCodeLines = localStorage.getItem('markport-wrap-code') === 'true'; } catch { /* Storage may be unavailable. */ }
-  let wrapTableCells = false;
-  try { wrapTableCells = localStorage.getItem('markport-wrap-tables') === 'true'; } catch { /* Storage may be unavailable. */ }
+  function savedWrap(key: string): boolean | undefined {
+    try {
+      const value = localStorage.getItem(key);
+      if (value === 'true' || value === 'false') return value === 'true';
+    } catch { /* Use the server default. */ }
+  }
+  let codeOverride = savedWrap('markport-wrap-code');
+  let tableOverride = savedWrap('markport-wrap-tables');
+  let wrapCodeLines = codeOverride ?? false;
+  let wrapTableCells = tableOverride ?? false;
   type Tables = {
     frames: Set<HTMLElement>; visible: Set<HTMLTableElement>; scroller: HTMLElement; heading: HTMLElement | null;
     resize?: ResizeObserver; intersection?: IntersectionObserver; mutation: MutationObserver;
@@ -81,35 +87,35 @@ export function createContentDecoration(deps: DecorationOptions) {
     if (disposed || headerFrame) return;
     headerFrame = requestAnimationFrame(updateTableHeaders);
   }
-  function decorateContent(target = content, path = deps.getPath()): void {
-    function setWrap(frame: HTMLElement, enabled: boolean): void {
-      frame.classList.toggle('wrapped', enabled);
-      const numbers = [...frame.querySelectorAll<HTMLElement>('.lntd:first-child .lnt')];
-      const lines = [...frame.querySelectorAll<HTMLElement>('.lntd:last-child .line')];
-      lines.forEach((line, index) => {
-        const existing = line.querySelector('.wrapped-line-number');
-        const code = line.querySelector<HTMLElement>('.cl');
-        if (enabled) {
-          if (!existing && numbers[index]) {
-            const anchor = document.createElement('a'); anchor.className = 'wrapped-line-number';
-            anchor.href = `#L${index + 1}`; anchor.textContent = String(index + 1);
-            anchor.setAttribute('aria-label', `Line ${index + 1}`); line.prepend(anchor);
-          }
-          const tail = line.lastChild;
-          if (tail?.nodeType === Node.TEXT_NODE && tail.textContent?.endsWith('\n')) {
-            tail.textContent = tail.textContent.slice(0, -1); line.dataset.wrapNewline = 'true';
-          }
-          const codeTail = code?.lastChild;
-          if (codeTail?.nodeType === Node.TEXT_NODE && codeTail.textContent?.endsWith('\n')) {
-            codeTail.textContent = codeTail.textContent.slice(0, -1); code!.dataset.wrapNewline = 'true';
-          }
-        } else {
-          existing?.remove();
-          if (line.dataset.wrapNewline === 'true') { line.append(document.createTextNode('\n')); delete line.dataset.wrapNewline; }
-          if (code?.dataset.wrapNewline === 'true') { code.append(document.createTextNode('\n')); delete code.dataset.wrapNewline; }
+  function setWrap(frame: HTMLElement, enabled: boolean): void {
+    frame.classList.toggle('wrapped', enabled);
+    const numbers = [...frame.querySelectorAll<HTMLElement>('.lntd:first-child .lnt')];
+    const lines = [...frame.querySelectorAll<HTMLElement>('.lntd:last-child .line')];
+    lines.forEach((line, index) => {
+      const existing = line.querySelector('.wrapped-line-number');
+      const code = line.querySelector<HTMLElement>('.cl');
+      if (enabled) {
+        if (!existing && numbers[index]) {
+          const anchor = document.createElement('a'); anchor.className = 'wrapped-line-number';
+          anchor.href = `#L${index + 1}`; anchor.textContent = String(index + 1);
+          anchor.setAttribute('aria-label', `Line ${index + 1}`); line.prepend(anchor);
         }
-      });
-    }
+        const tail = line.lastChild;
+        if (tail?.nodeType === Node.TEXT_NODE && tail.textContent?.endsWith('\n')) {
+          tail.textContent = tail.textContent.slice(0, -1); line.dataset.wrapNewline = 'true';
+        }
+        const codeTail = code?.lastChild;
+        if (codeTail?.nodeType === Node.TEXT_NODE && codeTail.textContent?.endsWith('\n')) {
+          codeTail.textContent = codeTail.textContent.slice(0, -1); code!.dataset.wrapNewline = 'true';
+        }
+      } else {
+        existing?.remove();
+        if (line.dataset.wrapNewline === 'true') { line.append(document.createTextNode('\n')); delete line.dataset.wrapNewline; }
+        if (code?.dataset.wrapNewline === 'true') { code.append(document.createTextNode('\n')); delete code.dataset.wrapNewline; }
+      }
+    });
+  }
+  function decorateContent(target = content, path = deps.getPath()): void {
     function wrapCode(element: HTMLElement): void {
       const frame = document.createElement('div'); frame.className = 'code-frame';
       const toolbar = document.createElement('div'); toolbar.className = 'code-toolbar';
@@ -126,19 +132,9 @@ export function createContentDecoration(deps: DecorationOptions) {
       });
       const wrap = createToolButton('wrap', 'Wrap lines'); wrap.setAttribute('aria-pressed', String(wrapCodeLines));
       wrap.addEventListener('click', () => {
-        wrapCodeLines = !wrapCodeLines;
+        codeOverride = wrapCodeLines = !wrapCodeLines;
         try { localStorage.setItem('markport-wrap-code', String(wrapCodeLines)); } catch { /* Storage may be unavailable. */ }
-        for (const codeFrame of document.querySelectorAll<HTMLElement>('.code-frame')) {
-          setWrap(codeFrame, wrapCodeLines);
-          codeFrame.querySelector<HTMLButtonElement>('.code-wrap-toggle')?.setAttribute('aria-pressed', String(wrapCodeLines));
-        }
-        highlightCodeLines(false);
-        highlightCodeLines(false, rightContent, deps.getRightHash());
-        for (const codeFrame of document.querySelectorAll<HTMLElement>('.code-frame')) {
-          const scroller = codeFrame.querySelector<HTMLElement>(':scope > .chroma, pre');
-          if (scroller) pendingCode.set(codeFrame, scroller);
-        }
-        scheduleLayout();
+        applyCodeWrap();
       });
       wrap.classList.add('code-wrap-toggle');
       const controls = document.createElement('div'); controls.className = 'code-toolbar-actions'; controls.append(wrap, button);
@@ -226,14 +222,9 @@ export function createContentDecoration(deps: DecorationOptions) {
     const actions = document.createElement('div'); actions.className = 'table-actions';
     const wrapButton = createToolButton('wrap', 'Wrap cells'); wrapButton.classList.add('table-wrap-toggle'); wrapButton.setAttribute('aria-pressed', String(wrapTableCells));
     wrapButton.addEventListener('click', () => {
-      wrapTableCells = !wrapTableCells;
+      tableOverride = wrapTableCells = !wrapTableCells;
       try { localStorage.setItem('markport-wrap-tables', String(wrapTableCells)); } catch { /* Storage may be unavailable. */ }
-      for (const other of document.querySelectorAll<HTMLElement>('.table-frame')) {
-        other.classList.toggle('table-nowrap', !wrapTableCells);
-        other.querySelector('.table-wrap-toggle')?.setAttribute('aria-pressed', String(wrapTableCells));
-        pending.add(other);
-      }
-      scheduleLayout();
+      applyTableWrap();
     });
     const expand = createToolButton('maximize', 'Expand'); expand.classList.add('table-expand');
     expand.addEventListener('click', () => tableOverlay.open(table, expand, !wrapTableCells));
@@ -294,7 +285,34 @@ export function createContentDecoration(deps: DecorationOptions) {
     for (const { head, distance } of updates) head.style.transform = `translateY(${distance}px)`;
   }
   document.fonts?.addEventListener('loadingdone', refreshTables);
-  return { decorateContent, highlightCodeLines, dispose: () => {
+  function applyCodeWrap(): void {
+    for (const codeFrame of document.querySelectorAll<HTMLElement>('.code-frame')) {
+      setWrap(codeFrame, wrapCodeLines);
+      codeFrame.querySelector<HTMLButtonElement>('.code-wrap-toggle')?.setAttribute('aria-pressed', String(wrapCodeLines));
+    }
+    highlightCodeLines(false);
+    highlightCodeLines(false, rightContent, deps.getRightHash());
+    for (const codeFrame of document.querySelectorAll<HTMLElement>('.code-frame')) {
+      const scroller = codeFrame.querySelector<HTMLElement>(':scope > .chroma, pre');
+      if (scroller) pendingCode.set(codeFrame, scroller);
+    }
+    scheduleLayout();
+  }
+  function applyTableWrap(): void {
+    for (const other of document.querySelectorAll<HTMLElement>('.table-frame')) {
+      other.classList.toggle('table-nowrap', !wrapTableCells);
+      other.querySelector('.table-wrap-toggle')?.setAttribute('aria-pressed', String(wrapTableCells));
+      pending.add(other);
+    }
+    scheduleLayout();
+  }
+  function setDefaults(code?: boolean, tables?: boolean): void {
+    const nextCode = codeOverride ?? (code === true);
+    const nextTables = tableOverride ?? (tables === true);
+    if (wrapCodeLines !== nextCode) { wrapCodeLines = nextCode; applyCodeWrap(); }
+    if (wrapTableCells !== nextTables) { wrapTableCells = nextTables; applyTableWrap(); }
+  }
+  return { decorateContent, highlightCodeLines, setDefaults, dispose: () => {
     disposed = true;
     document.fonts?.removeEventListener('loadingdone', refreshTables);
     cancelAnimationFrame(layoutFrame); cancelAnimationFrame(headerFrame);

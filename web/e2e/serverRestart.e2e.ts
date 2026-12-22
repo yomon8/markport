@@ -13,11 +13,11 @@ const workingDir = resolve('..');
 let temp: string;
 const processes: ChildProcess[] = [];
 
-async function launch(path: string, root: string, manage: boolean, lanAddress?: string): Promise<{ url: string; code: string }> {
+async function launch(path: string, root: string, manage: boolean, lanAddress?: string, extra: string[] = [], configHome = join(temp, 'empty')): Promise<{ url: string; code: string }> {
   const cache = join(temp, 'cache');
-  const args = [root, '--auto-port', '--title', 'Restart test', ...(lanAddress ? ['--lan'] : []), ...(manage ? ['--manage-servers'] : [])];
+  const args = [root, ...extra, '--auto-port', '--title', 'Restart test', ...(lanAddress ? ['--lan'] : []), ...(manage ? ['--manage-servers'] : [])];
   const server = spawn(path, args, {
-    env: { ...process.env, XDG_CACHE_HOME: cache, HOME: cache, LOCALAPPDATA: cache },
+    env: { ...process.env, XDG_CONFIG_HOME: configHome, XDG_CACHE_HOME: cache, HOME: cache, LOCALAPPDATA: cache },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   processes.push(server);
@@ -83,7 +83,11 @@ test('switches another server and Current with an installed version through the 
     await writeFile(join(root, 'README.md'), '# Restart fixture\n');
     const path = join(install, binary);
     await copyFile(join(temp, oldVersion, binary), path);
-    return { ...await launch(path, root, index === 0), path };
+    const config = join(install, 'config.toml');
+    await writeFile(config, '[ui]\ntheme="nord"');
+    const started = await launch(path, root, index === 0, undefined, ['--config', config]);
+    await writeFile(config, '[ui]\ntheme="light"');
+    return { ...started, path };
   }));
   const [current, other] = servers;
   const initial = (await (await request.get(other.url + 'api/info')).json()) as { pid: number; management?: unknown };
@@ -132,6 +136,7 @@ test('switches another server and Current with an installed version through the 
   await reload.click();
   await expect(page).toHaveURL(current.url + '?path=README.md');
   await expect(page.locator('#content h1')).toHaveText('Restart fixture');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord');
   await openAppSettings(page);
   await page.getByRole('button', { name: 'Server info' }).click();
   await expect(info.getByText(newVersion, { exact: true })).toBeVisible();
@@ -280,4 +285,26 @@ test('a dev server with --lan and --manage-servers can switch a stable server', 
   await info.getByRole('button', { name: 'Restart and switch' }).click();
   await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
   await expect(info.getByText('dev', { exact: true })).toBeVisible();
+});
+
+test('user config sets UI defaults without persisting them and can be skipped', async ({ page, request }) => {
+  const root = join(temp, 'configured');
+  const base = join(temp, 'settings');
+  await mkdir(root);
+  await mkdir(join(base, 'markport'), { recursive: true });
+  await writeFile(join(base, 'markport', 'config.toml'), '[ui]\ntheme="nord"\ncontent_width="wide"\nwrap_code=true\nwrap_tables=true');
+  await writeFile(join(root, 'README.md'), '# Notes\n\n    example\n\n| A |\n|---|\n| B |');
+  const path = join(temp, 'dev', binary);
+  const { url } = await launch(path, root, false, undefined, [], base);
+  await page.goto(url + '?path=README.md');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord');
+  await expect(page.locator('html')).toHaveAttribute('data-content-width', 'wide');
+  await expect(page.locator('.code-wrap-toggle')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.table-wrap-toggle')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => localStorage.getItem('markport-theme'))).toBeNull();
+  await page.locator('.code-wrap-toggle').click();
+  await page.reload();
+  await expect(page.locator('.code-wrap-toggle')).toHaveAttribute('aria-pressed', 'false');
+  const skipped = await launch(path, root, false, undefined, ['--no-config'], base);
+  expect(await (await request.get(skipped.url + 'api/config')).json()).not.toHaveProperty('ui');
 });

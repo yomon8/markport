@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/markport/markport/internal/config"
 	"github.com/markport/markport/internal/discovery"
 	"github.com/markport/markport/internal/files"
 	"github.com/markport/markport/internal/gitdiff"
@@ -53,6 +54,7 @@ type Server struct {
 	Files               *files.Store
 	Host                string
 	Port                int
+	UI                  *config.UI
 	Title               string
 	WorkingDirectory    string
 	Version             string
@@ -136,11 +138,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rootID := sha256.Sum256([]byte(s.Files.Path))
 		w.Header().Set("Cache-Control", "no-store")
 		jsonReply(w, http.StatusOK, struct {
-			Title    string `json:"title"`
-			RootID   string `json:"rootId"`
-			RootPath string `json:"rootPath"`
-			Branch   string `json:"branch"`
-		}{s.Title, hex.EncodeToString(rootID[:]), s.Files.Path, gitdiff.Branch(r.Context(), s.Files.Path)})
+			UI       *config.UI `json:"ui,omitempty"`
+			Title    string     `json:"title"`
+			RootID   string     `json:"rootId"`
+			RootPath string     `json:"rootPath"`
+			Branch   string     `json:"branch"`
+		}{s.UI, s.Title, hex.EncodeToString(rootID[:]), s.Files.Path, gitdiff.Branch(r.Context(), s.Files.Path)})
 	case "/api/tree":
 		s.tree(w, r)
 	case "/api/search-index":

@@ -43,6 +43,7 @@ func prepareServing(o Options, cwd string, control *server.RestartControl, stder
 		_ = store.Close()
 		return nil, err
 	}
+	app.UI = o.UI
 	app.Title, app.WorkingDirectory, app.Version, app.Restart = o.Title, cwd, Version, control
 	return &serving{app: app, stderr: stderr}, nil
 }

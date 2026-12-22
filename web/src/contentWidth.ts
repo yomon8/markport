@@ -10,12 +10,15 @@ const choices: { id: Width; label: string }[] = [
 
 /** One preference and menu shared by every Markdown preview in this tab. */
 export function createContentWidth(): {
+  setDefault: (value?: string) => void;
   createButton: () => HTMLButtonElement;
   cycle: () => void;
   preference: HTMLLabelElement;
   dispose: () => void;
 } {
   const lifetime = new window.AbortController(); const { signal } = lifetime;
+  let fallback: Width = 'full';
+  let temporary: Width | undefined;
   let selected: Width = read(); let origin: HTMLButtonElement | undefined;
   const buttons = new Set<HTMLButtonElement>();
   const menu = document.createElement('div'); menu.id = 'content-width-menu'; menu.className = 'content-width-menu';
@@ -37,12 +40,12 @@ export function createContentWidth(): {
   picker.addEventListener('change', () => select(picker.value as Width), { signal });
   preference.append(picker);
   function read(): Width {
-    try { const saved = localStorage.getItem(storageKey); return choices.find((choice) => choice.id === saved)?.id ?? 'full'; }
-    catch { return 'full'; }
+    try { const saved = localStorage.getItem(storageKey); return choices.find((choice) => choice.id === saved)?.id ?? fallback; }
+    catch { return fallback; }
   }
   function select(width: Width): void {
     selected = width;
-    try { localStorage.setItem(storageKey, selected); } catch { /* Keep the selection in this tab. */ }
+    try { localStorage.setItem(storageKey, selected); temporary = undefined; } catch { temporary = selected; }
     apply();
   }
   function label(): string { return `Content width: ${choices.find((choice) => choice.id === selected)!.label}`; }
@@ -98,6 +101,11 @@ export function createContentWidth(): {
   apply();
   return {
     preference,
+    setDefault: (value) => {
+      fallback = choices.find((choice) => choice.id === value)?.id ?? 'full';
+      const next = temporary ?? read();
+      if (next !== selected) { selected = next; apply(); }
+    },
     cycle: () => select(choices[(choices.findIndex((choice) => choice.id === selected) + 1) % choices.length].id),
     createButton: () => {
       for (const button of buttons) if (!button.isConnected) buttons.delete(button);

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/markport/markport/internal/config"
 	"github.com/markport/markport/internal/files"
 )
 
@@ -829,5 +830,19 @@ func TestFileHeadChecksExistenceWithoutRendering(t *testing.T) {
 		if w.Code == http.StatusOK && w.Body.Len() != 0 {
 			t.Errorf("%s: HEAD returned %q", tc.path, w.Body.String())
 		}
+	}
+}
+
+func TestConfigUI(t *testing.T) {
+	app, _ := newTestServer(t)
+	theme, width, wrap := "nord", "wide", false
+	app.UI = &config.UI{Theme: &theme, ContentWidth: &width, WrapCode: &wrap}
+	response := request(app, "localhost:3000", "/api/config")
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if len(fields) != 5 || string(fields["ui"]) != `{"theme":"nord","contentWidth":"wide","wrapCode":false}` {
+		t.Fatal(response.Body.String())
 	}
 }

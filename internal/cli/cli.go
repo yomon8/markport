@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/markport/markport/internal/config"
 	"github.com/markport/markport/internal/discovery"
 	"github.com/markport/markport/internal/update"
 )
@@ -19,6 +20,7 @@ import (
 var Version = "dev"
 
 type Options struct {
+	UI                  *config.UI
 	Directory           string
 	Host                string
 	Port                int
@@ -30,7 +32,16 @@ type Options struct {
 	ListServers, JSON   bool
 }
 
+type startupFlags struct {
+	path                                string
+	skip, host, port, title, management bool
+}
+
 func Parse(args []string) (Options, error) {
+	return parse(args, &startupFlags{})
+}
+
+func parse(args []string, flags *startupFlags) (Options, error) {
 	o := Options{Directory: ".", Host: "127.0.0.1", Port: 3000}
 	seenDir, seenHost, seenPort := false, false, false
 	seenTitle := false
@@ -69,11 +80,31 @@ func Parse(args []string) (Options, error) {
 				return o, errors.New("--auto-port specified more than once")
 			}
 			o.AutoPort = true
-		case a == "--manage-servers":
-			if o.ManageServers {
-				return o, errors.New("--manage-servers specified more than once")
+		case a == "--manage-servers" || a == "--no-manage-servers":
+			if flags.management {
+				return o, errors.New("specify only one server management flag, once")
 			}
-			o.ManageServers = true
+			flags.management = true
+			o.ManageServers = a == "--manage-servers"
+		case a == "--no-config" || a == "--config" || strings.HasPrefix(a, "--config="):
+			if flags.skip || flags.path != "" {
+				return o, errors.New("specify only one of --config or --no-config, once")
+			}
+			if a == "--no-config" {
+				flags.skip = true
+				continue
+			}
+			flags.path = strings.TrimPrefix(a, "--config=")
+			if a == "--config" {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return o, errors.New("--config requires a path")
+				}
+				flags.path = args[i]
+			}
+			if strings.TrimSpace(flags.path) == "" {
+				return o, errors.New("--config requires a path")
+			}
 		case a == "--host" || strings.HasPrefix(a, "--host="):
 			if seenHost {
 				return o, errors.New("--host specified more than once")
@@ -138,6 +169,10 @@ func Parse(args []string) (Options, error) {
 			o.Directory = a
 		}
 	}
+	flags.host, flags.port, flags.title = seenLAN || seenHost, seenPort || o.AutoPort, seenTitle
+	if !o.Help && (flags.path != "" || flags.skip || flags.management) && (o.ListServers || o.Update || o.CheckUpdate || o.ShowVersion) {
+		return o, errors.New("configuration and server management flags are startup options only")
+	}
 	if seenLAN && seenHost {
 		return o, errors.New("--lan and --host cannot be used together")
 	}
@@ -147,15 +182,47 @@ func Parse(args []string) (Options, error) {
 	if !o.Help && o.JSON && !o.ListServers {
 		return o, errors.New("--json requires --list-servers")
 	}
-	if !o.Help && o.ListServers && (seenDir || seenHost || seenLAN || seenPort || o.AutoPort || o.ManageServers || seenTitle || o.ShowVersion || o.Update || o.CheckUpdate) {
+	if !o.Help && o.ListServers && (seenDir || seenHost || seenLAN || seenPort || o.AutoPort || seenTitle || o.ShowVersion || o.Update || o.CheckUpdate) {
 		return o, errors.New("--list-servers must be used without a directory, startup options, update flags, or --version")
 	}
-	if !o.Help && (o.Update || o.CheckUpdate) && (seenDir || seenHost || seenLAN || seenPort || o.AutoPort || o.ManageServers || seenTitle || o.ShowVersion) {
+	if !o.Help && (o.Update || o.CheckUpdate) && (seenDir || seenHost || seenLAN || seenPort || o.AutoPort || seenTitle || o.ShowVersion) {
 		return o, errors.New("update flags must be used without a directory, startup options, or --version")
 	}
-	if !o.Help && o.ShowVersion && o.ManageServers {
-		return o, errors.New("--manage-servers is a startup option and cannot be combined with --version")
+	return o, nil
+}
+
+// Resolve startup settings before choosing a launcher. Workers receive only resolved values.
+func resolve(args []string, stderr io.Writer) (Options, error) {
+	var flags startupFlags
+	o, err := parse(args, &flags)
+	if err != nil || flags.skip || o.Help || o.ShowVersion || o.ListServers || o.Update || o.CheckUpdate {
+		return o, err
 	}
+	cfg, path, err := config.Load(flags.path)
+	if err != nil {
+		return o, err
+	}
+	s := cfg.Server
+	if !flags.host && s.Host != nil {
+		o.Host = *s.Host
+		if !netip.MustParseAddr(o.Host).IsLoopback() {
+			fmt.Fprintf(stderr, "Warning: %q enables network access on %s.\n", path, o.Host)
+		}
+	}
+	if !flags.port {
+		o.AutoPort = s.AutoPort
+		if s.Port != nil {
+			o.Port = *s.Port
+		}
+	}
+	if !flags.title {
+		o.Title = s.Title
+	}
+	if !flags.management && s.ManageServers {
+		o.ManageServers = true
+		fmt.Fprintf(stderr, "Warning: %q enables server management.\n", path)
+	}
+	o.UI = cfg.UI
 	return o, nil
 }
 
@@ -170,13 +237,35 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func Run(args []string, stdout, stderr io.Writer) int { return run(args, stdout, stderr, false) }
 
 func run(args []string, stdout, stderr io.Writer, canLaunchWorker bool) int {
-	o, err := Parse(args)
+	o, err := resolve(args, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
 	if o.Help {
-		fmt.Fprintln(stdout, "Usage: markport [directory] [--host IPv4 | --lan] [--port PORT | --auto-port] [--title TEXT] [--manage-servers]\n       markport --help\n       markport --version\n       markport --list-servers [--json]\n       markport --check-update\n       markport --update\n\n--lan        Listen on all IPv4 interfaces (alias for --host 0.0.0.0).\n--auto-port  Let the OS assign an available port; cannot be combined with --port.\n--title TEXT  Set a fixed browser tab title (overridden by browser settings).\n--manage-servers  Enable version switching in Server info. LAN access requires the terminal code.\n--list-servers  List running Markport servers for this OS user on this host.\n--json         Output the server list as JSON (requires --list-servers).")
+		fmt.Fprintln(stdout, `Usage: markport [directory] [--config PATH | --no-config] [--host IPv4 | --lan]
+                [--port PORT | --auto-port] [--title TEXT] [--manage-servers | --no-manage-servers]
+       markport --help
+       markport --version
+       markport --list-servers [--json]
+       markport --check-update
+       markport --update
+
+--config PATH       Load only this TOML file (relative to the working directory).
+--no-config         Skip the user configuration file.
+--lan               Listen on all IPv4 interfaces (alias for --host 0.0.0.0).
+--auto-port         Let the OS assign an available port. Conflicts with --port.
+--title TEXT        Set a fixed browser tab title (overridden by browser settings).
+--manage-servers    Enable version switching in Server info. LAN access requires the terminal code.
+--no-manage-servers Disable configured server management.
+--list-servers      List running Markport servers for this OS user on this host.
+--json              Output the server list as JSON (requires --list-servers).
+
+Configuration: $XDG_CONFIG_HOME/markport/config.toml (default ~/.config/markport/config.toml)
+  [server] host, port, auto_port, manage_servers, title
+  [ui]     theme, content_width, wrap_code, wrap_tables
+Startup flags override server settings. Saved browser preferences override UI defaults.
+Example: markport ./notes --config ./work.toml --port 8080`)
 		return 0
 	}
 	if o.ShowVersion {

@@ -153,7 +153,10 @@ commandsToggle.type = 'button';
 commandsToggle.textContent = 'Commands';
 commandsToggle.title = `Commands (${shortcutText('commandPalette')})`;
 headerExtras.append(commandsToggle);
-const tabTitle = new TabTitle(tabTitleButton, (path, branch, rootId) => {
+const tabTitle = new TabTitle(tabTitleButton, (path, branch, rootId, ui) => {
+  setThemeDefault(ui.theme);
+  contentWidth.setDefault(ui.contentWidth);
+  decoration.setDefaults(ui.wrapCode, ui.wrapTables);
   if (recentFiles.setRoot(rootId) && displayedMode === 'file' && displayedPath && displayedHTML) recentFiles.record(displayedPath);
   const label = document.querySelector<HTMLElement>('#root-name')!;
   if (!path) return;
@@ -863,7 +866,7 @@ resize.addEventListener('keydown', (event) => {
   event.preventDefault();
   resizeSidebar(sidebarWidth + (event.key === 'ArrowRight' ? 10 : -10));
 });
-initTheme(document.querySelector<HTMLButtonElement>('#theme-toggle')!, () => {
+const setThemeDefault = initTheme(document.querySelector<HTMLButtonElement>('#theme-toggle')!, () => {
   updateBrand();
   const mode = selectedMode(); const path = selected(); const right = rightSelected();
   const updateOverlay = (): void => diagramOverlay.refresh();

@@ -96,3 +96,14 @@ describe('theme preferences', () => {
     expect(document.querySelector<HTMLElement>('#theme-menu')!.hidden).toBe(true); expect(document.activeElement).toBe(button);
   });
 });
+
+it('uses the configured theme only until a browser choice is made', async () => {
+  const { initTheme } = await import('../src/theme');
+  const setDefault = initTheme(document.querySelector<HTMLButtonElement>('#theme')!, vi.fn());
+  setDefault('nord');
+  expect(document.documentElement.dataset.theme).toBe('nord');
+  expect(localStorage.getItem('markport-theme')).toBeNull();
+  select('Sepia');
+  setDefault('dark');
+  expect(document.documentElement.dataset.theme).toBe('sepia');
+});

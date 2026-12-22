@@ -19,15 +19,16 @@ const themes: { id: Theme; label: string; scheme?: ColorScheme; icon: IconName }
   { id: 'github-light', label: 'GitHub Light', scheme: 'light', icon: 'sun' },
   { id: 'github-dark-dimmed', label: 'GitHub Dark Dimmed', scheme: 'dark', icon: 'moon' },
 ];
+let defaultTheme: Theme = 'auto';
 let sessionPreference: Theme | undefined;
 
 function preference(): Theme {
   if (sessionPreference !== undefined) return sessionPreference;
   try {
     const saved = localStorage.getItem('markport-theme');
-    return themes.find((theme) => theme.id === saved)?.id ?? 'auto';
+    return themes.find((theme) => theme.id === saved)?.id ?? defaultTheme;
   } catch {
-    return 'auto';
+    return defaultTheme;
   }
 }
 
@@ -40,7 +41,7 @@ export function effectiveTheme(): ColorScheme {
   return themes.find((theme) => theme.id === effectiveThemeId())!.scheme!;
 }
 
-export function initTheme(button: HTMLButtonElement, redraw: () => void, afterSelect?: () => void): void {
+export function initTheme(button: HTMLButtonElement, redraw: () => void, afterSelect?: () => void): (value?: string) => void {
   const media = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : undefined;
   const menu = document.createElement('div'); menu.id = 'theme-menu'; menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Theme'); menu.hidden = true;
   button.after(menu); button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-controls', menu.id); button.setAttribute('aria-expanded', 'false');
@@ -91,4 +92,10 @@ export function initTheme(button: HTMLButtonElement, redraw: () => void, afterSe
     media?.removeEventListener('change', systemChanged);
   }, { once: true });
   apply();
+  return (value) => {
+    const next = themes.find((theme) => theme.id === value)?.id ?? 'auto';
+    if (defaultTheme === next) return;
+    defaultTheme = next;
+    if (apply()) redraw();
+  };
 }

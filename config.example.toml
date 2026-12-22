@@ -1,0 +1,17 @@
+# Copy to ~/.config/markport/config.toml or use --config PATH.
+# All keys are optional. These values match the built-in defaults.
+[server]
+host = "127.0.0.1" # Use "0.0.0.0" only for intentional LAN sharing.
+port = 3000        # 1–65535. Remove this line before enabling auto_port.
+auto_port = false
+manage_servers = false # Allow version switching from Server info.
+title = ""             # Empty uses a contextual tab title.
+
+# Browser choices take precedence over these defaults.
+[ui]
+# auto, light, dark, sepia, nord, catppuccin-mocha, solarized-light,
+# rose-pine-dawn, tokyo-night, tokyo-night-light, github-light, github-dark-dimmed
+theme = "auto"
+content_width = "full" # standard, wide, full
+wrap_code = false
+wrap_tables = false
