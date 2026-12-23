@@ -8,6 +8,7 @@ require (
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/yuin/goldmark v1.8.8
+	golang.org/x/net v0.62.0
 	golang.org/x/sys v0.51.0
 )
 
