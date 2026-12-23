@@ -208,6 +208,8 @@ Display formulas have **Copy** to copy their original TeX, including the `$$…$
 
 HTML previews can load relative CSS and images from the browsing directory, plus external CSS and images. JavaScript is off by default. For an HTML file you trust, click **Enable JavaScript** to run inline and local scripts, including interactive controls and printing. The choice applies to that file in the current tab until you click **Disable JavaScript**, close the tab, or restart Markport. Scripts run in an isolated preview; external scripts, fetch and WebSocket calls, form submission, and access to the Markport UI remain blocked.
 
+In interactive previews, `localStorage` and `sessionStorage` use temporary memory private to the preview. Reloading or closing the preview clears both stores. Export any progress you want to keep before leaving the page.
+
 PDFs use your browser's built-in viewer and can also be opened in a new tab or downloaded.
 
 ### Print and save as PDF

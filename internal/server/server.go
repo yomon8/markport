@@ -969,34 +969,13 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if interactive {
 			w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-modals; script-src 'unsafe-inline' http://"+r.Host+"/api/interactive/"+s.instance+"/; connect-src 'none'; worker-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'")
-			content = previewWithNavigationBridge(content)
+			content = previewWithBridge(content)
 		} else {
 			w.Header().Set("Content-Security-Policy", "sandbox allow-same-origin; script-src 'none'; object-src 'none'; form-action 'none'")
 		}
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, content)
-}
-
-const previewNavigationBridge = `<script>(function(){window.addEventListener('click',function(event){
-if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-var target=event.target;if(!(target instanceof Element))return;
-var link=target.closest('a[href]');if(!link)return;
-var url=new URL(link.href);if(url.hash&&url.href.split('#')[0]===location.href.split('#')[0])return;
-if(url.protocol==='http:'||url.protocol==='https:'){
-event.preventDefault();parent.postMessage({markportPreviewLink:url.href},'*');
-}
-});})();</script>`
-
-func previewWithNavigationBridge(content string) string {
-	lower := strings.ToLower(content)
-	if at := strings.LastIndex(lower, "</body>"); at >= 0 {
-		return content[:at] + previewNavigationBridge + content[at:]
-	}
-	if at := strings.LastIndex(lower, "</html>"); at >= 0 {
-		return content[:at] + previewNavigationBridge + content[at:]
-	}
-	return content + previewNavigationBridge
 }
 
 func validSVG(data []byte) bool {

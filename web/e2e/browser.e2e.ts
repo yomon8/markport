@@ -2047,6 +2047,41 @@ test('enables interactive HTML per file and keeps it isolated', async ({ page })
   await expect(frame.locator('body')).not.toHaveAttribute('data-local-script', 'ready');
 });
 
+test('runs storage-dependent controls and dialog buttons in an isolated HTML preview', async ({ page }) => {
+  await writeFile(join(directory, 'docs', 'storage.html'), `<!doctype html><html><head><script>
+    const saved = localStorage.getItem('mode') ?? 'initial';
+    sessionStorage.setItem('mode', 'session');
+    document.addEventListener('DOMContentLoaded', () => {
+      const button = document.querySelector('#action');
+      button.textContent = saved;
+      button.onclick = () => {
+        localStorage.setItem('mode', 'updated');
+        button.textContent = localStorage.mode + '/' + sessionStorage.getItem('mode');
+        document.querySelector('dialog').showModal();
+      };
+    });
+  </script></head><body><button id="action">Inactive</button>
+  <dialog><form method="dialog"><button value="done">Close</button></form></dialog></body></html>`);
+  await page.goto(`http://127.0.0.1:${port}/?path=docs%2Fstorage.html`);
+  await page.evaluate(() => {
+    localStorage.setItem('mode', 'parent');
+    sessionStorage.setItem('mode', 'parent');
+  });
+  const frame = page.frameLocator('#content .html-preview');
+  const action = frame.locator('#action');
+  await expect(action).toHaveText('Inactive');
+  await page.locator('#file-title .interactive-toggle').click();
+  await expect(action).toHaveText('initial');
+  await action.click();
+  await expect(action).toHaveText('updated/session');
+  await frame.getByRole('button', { name: 'Close' }).click();
+  await expect(frame.locator('dialog')).toHaveJSProperty('returnValue', 'done');
+  await expect(frame.locator('dialog')).toBeHidden();
+  expect(await page.evaluate(() => [localStorage.mode, sessionStorage.mode])).toEqual(['parent', 'parent']);
+  await page.reload();
+  await expect(action).toHaveText('initial');
+});
+
 test('enables interactive HTML in the right pane', async ({ page }) => {
   await page.goto(`http://127.0.0.1:${port}/?path=README.md&right=docs%2Finteractive.html`);
   const frame = page.frameLocator('#right-content .html-preview');
