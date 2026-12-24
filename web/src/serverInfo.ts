@@ -2,7 +2,7 @@ import { editingShortcutTarget, matchesShortcut } from './shortcuts';
 import { createToolHelpButton } from './toolButtons';
 import { confirmRestart, isRestartID, normalizeRestartCode, readRestartCode, requestRestart, RestartRequestError, saveRestartCode, type RestartManagement } from './serverRestart';
 
-export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; pid?: number; branch?: string; unavailableReason?: string; restartId?: string };
+export type InstanceInfo = { rootPath: string; version: string; url: string; current: boolean; pid?: number; branch?: string; unavailableReason?: string; restartId?: string; stopId?: string };
 export type ServerInfoReply = { rootPath: string; workingDirectory: string; version: string; pid?: number; instances?: InstanceInfo[]; instancesError?: string; management?: RestartManagement };
 export type ServerInfoResponse = { response: Response; sequence: number; instance: string };
 
@@ -42,6 +42,7 @@ function isInstance(value: unknown): value is InstanceInfo {
     || !('url' in value) || typeof value.url !== 'string'
     || ('pid' in value && !isPID(value.pid))
     || ('restartId' in value && !isRestartID(value.restartId))
+    || ('stopId' in value && !isRestartID(value.stopId))
     || ('branch' in value && typeof value.branch !== 'string')
     || ('unavailableReason' in value && typeof value.unavailableReason !== 'string')) return false;
   if (value.url === '') return 'unavailableReason' in value && typeof value.unavailableReason === 'string';
@@ -52,7 +53,8 @@ function isInstance(value: unknown): value is InstanceInfo {
   } catch { return false; }
 }
 
-type SwitchOffer = { instance: InstanceInfo; target: string; version: string };
+type SwitchOffer = { action: 'switch'; instance: InstanceInfo; target: string; version: string };
+type StopRequest = { action: 'stop'; instance: InstanceInfo; target: string };
 type SwitchOutcome = 'succeeded' | 'failed' | 'unknown' | 'notStarted';
 
 function switchDescription({ instance, version }: SwitchOffer): string {
@@ -65,29 +67,29 @@ export class ServerInfo {
   private readonly details = document.createElement('dl');
   private readonly message = document.createElement('p');
   private readonly retry = document.createElement('button');
-  private readonly restartNotice = document.createElement('p');
+  private readonly actionNotice = document.createElement('p');
   private readonly restartReload = document.createElement('button');
   private readonly switchResults = document.createElement('ul');
   private readonly managementForm = document.createElement('form');
   private readonly codeInput = document.createElement('input');
   private readonly unlock = document.createElement('button');
   private readonly managementStatus = document.createElement('p');
-  private readonly switchPanel = document.createElement('section');
-  private readonly switchHeading = document.createElement('h3');
-  private readonly switchSummary = document.createElement('p');
+  private readonly actionPanel = document.createElement('section');
+  private readonly actionHeading = document.createElement('h3');
+  private readonly actionSummary = document.createElement('p');
   private readonly switchTargets = document.createElement('ol');
-  private readonly switchNote = document.createElement('p');
-  private readonly confirmSwitch = document.createElement('button');
-  private readonly cancelSwitch = document.createElement('button');
+  private readonly actionNote = document.createElement('p');
+  private readonly confirmAction = document.createElement('button');
+  private readonly cancelAction = document.createElement('button');
   private readonly switchAll = document.createElement('button');
   private readonly offers = new Map<string, SwitchOffer>();
   private readonly offerSlots = new Map<string, HTMLSpanElement>();
   private management: RestartManagement | undefined;
   private managementCode: string | undefined;
-  private pendingSwitch: { offers: SwitchOffer[]; trigger: HTMLButtonElement } | undefined;
+  private pendingAction: { confirm: () => void; trigger: HTMLButtonElement } | undefined;
   private offersChecked = false;
   private offerController: AbortController | undefined;
-  private restartController: AbortController | undefined;
+  private actionController: AbortController | undefined;
   private readonly close = document.createElement('button');
   private readonly refresh = document.createElement('button');
   private readonly servers = document.createElement('section');
@@ -116,7 +118,7 @@ export class ServerInfo {
     this.dialog.id = 'server-info-dialog'; this.dialog.setAttribute('aria-labelledby', 'server-info-heading');
     const heading = document.createElement('h2'); heading.id = 'server-info-heading'; heading.textContent = 'Server info';
     this.message.setAttribute('role', 'status');
-    this.restartNotice.setAttribute('role', 'status'); this.restartNotice.hidden = true; this.restartNotice.tabIndex = -1;
+    this.actionNotice.setAttribute('role', 'status'); this.actionNotice.hidden = true; this.actionNotice.tabIndex = -1;
     this.switchResults.className = 'server-info-switch-list'; this.switchResults.hidden = true;
     this.switchResults.setAttribute('aria-label', 'Switch results');
     this.initManagement();
@@ -139,10 +141,10 @@ export class ServerInfo {
     this.list.id = 'server-info-list'; this.filter.setAttribute('aria-controls', this.list.id);
     this.filterStatus.id = 'server-info-filter-status'; this.filterStatus.setAttribute('role', 'status');
     this.filter.setAttribute('aria-describedby', this.filterStatus.id);
-    this.filter.addEventListener('input', () => { this.dismissSwitch(); this.renderInstances(); });
+    this.filter.addEventListener('input', () => { this.dismissAction(); this.renderInstances(); });
     this.servers.append(this.serversHeading, this.switchAll, this.filterLabel, this.filter, this.listMessage, this.filterStatus, this.list);
     const actions = document.createElement('div'); actions.className = 'server-info-actions'; actions.append(this.refresh, this.retry, this.restartReload, close);
-    this.dialog.append(heading, this.message, this.details, this.managementForm, this.managementStatus, this.switchPanel, this.servers, this.restartNotice, this.switchResults, actions); document.body.append(this.dialog);
+    this.dialog.append(heading, this.message, this.details, this.managementForm, this.managementStatus, this.actionPanel, this.servers, this.actionNotice, this.switchResults, actions); document.body.append(this.dialog);
     this.dialog.addEventListener('focusin', (event) => {
       this.focusVersion++;
       if (event.target instanceof HTMLAnchorElement && this.list.contains(event.target)) this.select(event.target);
@@ -177,7 +179,7 @@ export class ServerInfo {
     });
     this.dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      if (this.pendingSwitch) this.dismissSwitch(true);
+      if (this.pendingAction) this.dismissAction(true);
       else this.closeDialog();
     });
     this.dialog.addEventListener('close', () => {
@@ -249,7 +251,7 @@ export class ServerInfo {
   }
 
   dispose(): void {
-    this.disposed = true; this.cancel(); this.restartController?.abort();
+    this.disposed = true; this.cancel(); this.actionController?.abort();
   }
 
   private closeDialog(): void {
@@ -265,7 +267,7 @@ export class ServerInfo {
   private cancel(): void {
     this.request++; this.controller?.abort(); this.controller = undefined;
     this.offerController?.abort(); this.offerController = undefined;
-    this.offers.clear(); this.offersChecked = false; this.updateSwitchActions(); this.dismissSwitch();
+    this.offers.clear(); this.offersChecked = false; this.updateActions(); this.dismissAction();
     this.codeInput.value = ''; this.codeInput.disabled = false; this.unlock.disabled = false;
   }
 
@@ -363,11 +365,22 @@ export class ServerInfo {
         instance.current ? 'Current' : '',
       ].filter(Boolean).join(' · ');
       row.append(name, details);
-      if (!this.savedOnly && instance.restartId && this.canManage()) {
-        const slot = document.createElement('span'); slot.className = 'server-info-version-offer'; slot.hidden = true;
-        this.offerSlots.set(instance.restartId, slot);
-        row.append(slot);
-        this.renderOffer(instance.restartId);
+      if (!this.savedOnly && this.canManage()) {
+        const actions = document.createElement('span'); actions.className = 'server-info-row-actions';
+        if (instance.restartId) {
+          const slot = document.createElement('span'); slot.className = 'server-info-version-offer'; slot.hidden = true;
+          this.offerSlots.set(instance.restartId, slot);
+          actions.append(slot);
+          this.renderOffer(instance.restartId);
+        }
+        const target = instance.stopId;
+        if (target && !instance.current) {
+          const stop = document.createElement('button');
+          stop.type = 'button'; stop.textContent = 'Stop…'; stop.disabled = this.actionInProgress();
+          stop.addEventListener('click', () => this.showStop({ action: 'stop', instance, target }, stop));
+          actions.append(stop);
+        }
+        if (actions.childElementCount) row.append(actions);
       }
       if (this.savedOnly && instance.url) {
         const label = document.createElement('span');
@@ -383,9 +396,9 @@ export class ServerInfo {
     this.select(links.find((link) => link.href === selectedURL) ?? links[0]);
   }
 
-  private setRestartNotice(message: string): void {
-    this.restartNotice.hidden = !message;
-    this.restartNotice.textContent = message;
+  private setActionNotice(message: string): void {
+    this.actionNotice.hidden = !message;
+    this.actionNotice.textContent = message;
   }
 
   private initManagement(): void {
@@ -405,22 +418,17 @@ export class ServerInfo {
     });
     this.managementStatus.setAttribute('role', 'status'); this.managementStatus.hidden = true;
 
-    this.switchPanel.className = 'server-info-confirm-switch'; this.switchPanel.hidden = true;
-    this.switchHeading.id = 'server-info-switch-heading';
-    this.switchPanel.setAttribute('aria-labelledby', this.switchHeading.id);
+    this.actionPanel.className = 'server-info-confirm-switch'; this.actionPanel.hidden = true;
+    this.actionHeading.id = 'server-info-switch-heading';
+    this.actionPanel.setAttribute('aria-labelledby', this.actionHeading.id);
     this.switchTargets.className = 'server-info-switch-list';
-    this.cancelSwitch.type = 'button'; this.cancelSwitch.textContent = 'Cancel';
-    this.cancelSwitch.addEventListener('click', () => this.dismissSwitch(true));
-    this.confirmSwitch.type = 'button'; this.confirmSwitch.textContent = 'Restart and switch';
-    this.confirmSwitch.addEventListener('click', () => {
-      const offers = this.pendingSwitch?.offers;
-      if (!offers) return;
-      if (offers.length > 1) void this.restartAll(offers);
-      else void this.restartInstance(offers[0]);
-    });
+    this.cancelAction.type = 'button'; this.cancelAction.textContent = 'Cancel';
+    this.cancelAction.addEventListener('click', () => this.dismissAction(true));
+    this.confirmAction.type = 'button'; this.confirmAction.textContent = 'Restart and switch';
+    this.confirmAction.addEventListener('click', () => this.pendingAction?.confirm());
     const controls = document.createElement('div'); controls.className = 'server-info-actions';
-    controls.append(this.cancelSwitch, this.confirmSwitch);
-    this.switchPanel.append(this.switchHeading, this.switchSummary, this.switchTargets, this.switchNote, controls);
+    controls.append(this.cancelAction, this.confirmAction);
+    this.actionPanel.append(this.actionHeading, this.actionSummary, this.switchTargets, this.actionNote, controls);
 
     this.switchAll.type = 'button'; this.switchAll.className = 'server-info-switch-all'; this.switchAll.hidden = true;
     this.switchAll.addEventListener('click', () => {
@@ -485,7 +493,7 @@ export class ServerInfo {
     const controller = new AbortController(); this.offerController = controller;
     const signal = controller.signal;
     const code = management.access === 'code' ? this.managementCode : undefined;
-    this.offersChecked = false; this.updateSwitchActions();
+    this.offersChecked = false; this.updateActions();
     this.setManagementStatus('Checking installed versions…');
     let index = 0; let failures = 0; let denied = false;
     const worker = async (): Promise<void> => {
@@ -496,7 +504,7 @@ export class ServerInfo {
             AbortSignal.any([signal, AbortSignal.timeout(16_000)]));
           if (signal.aborted) return;
           if (reply.state === 'available' && reply.current === entry.instance.version && reply.installed) {
-            this.offers.set(entry.target, { ...entry, version: reply.installed });
+            this.offers.set(entry.target, { ...entry, action: 'switch', version: reply.installed });
             this.renderOffer(entry.target);
           } else if (reply.state !== 'unavailable') failures++;
         } catch (error) {
@@ -517,14 +525,14 @@ export class ServerInfo {
       this.setManagementStatus(this.offers.size ? '' : 'No newer installed versions found.');
     }
     this.offersChecked = !denied;
-    this.updateSwitchActions();
+    this.updateActions();
   }
 
   private forgetManagementCode(management: RestartManagement, code: string | undefined): void {
     if (this.management?.id !== management.id || this.managementCode !== code) return;
     this.managementCode = undefined; saveRestartCode(management.id);
     this.offerController?.abort();
-    this.offers.clear(); this.offersChecked = false; this.updateSwitchActions(); this.dismissSwitch();
+    this.offers.clear(); this.offersChecked = false; this.updateActions(); this.dismissAction();
     if (this.savedOnly || !this.dialog.open) return;
     this.managementForm.hidden = false;
     this.renderInstances(this.selectedURL);
@@ -538,31 +546,50 @@ export class ServerInfo {
     versions.textContent = `${offer.instance.version} → ${offer.version}`;
     const action = document.createElement('button');
     action.type = 'button'; action.className = 'server-info-restart'; action.textContent = 'Switch version…';
-    action.disabled = this.switchInProgress();
+    action.disabled = this.actionInProgress();
     action.addEventListener('click', () => this.showSwitch([offer], action));
     slot.hidden = false; slot.replaceChildren(versions, action);
   }
 
-  private switchInProgress(): boolean {
-    return !!this.restartController || !this.restartReload.hidden;
+  private actionInProgress(): boolean {
+    return !!this.actionController || !this.restartReload.hidden;
   }
 
-  private updateSwitchActions(): void {
-    const disabled = this.switchInProgress();
+  private updateActions(): void {
+    const disabled = this.actionInProgress();
     this.switchAll.hidden = this.savedOnly || !this.canManage() || !this.offersChecked || this.offers.size < 2;
     this.switchAll.textContent = `Switch all (${this.offers.size})…`;
     this.switchAll.disabled = disabled;
-    for (const button of this.list.querySelectorAll<HTMLButtonElement>('.server-info-restart')) button.disabled = disabled;
+    for (const button of this.list.querySelectorAll<HTMLButtonElement>('.server-info-row-actions button')) button.disabled = disabled;
+  }
+
+  private showStop(request: StopRequest, trigger: HTMLButtonElement): void {
+    if (trigger.disabled) return;
+    const { instance } = request;
+    this.pendingAction = { trigger, confirm: () => void this.manageInstance(request) };
+    this.actionHeading.textContent = 'Stop this server?';
+    this.confirmAction.textContent = 'Stop server';
+    this.confirmAction.classList.add('server-info-confirm-stop');
+    this.actionSummary.textContent = [instance.rootPath, instance.url || instance.unavailableReason, instance.version,
+      instance.pid ? `PID ${instance.pid}` : ''].filter(Boolean).join(' · ');
+    this.switchTargets.hidden = true;
+    this.actionNote.textContent = 'All connected clients will be disconnected.';
+    this.actionPanel.hidden = false;
+    this.cancelAction.focus();
   }
 
   private showSwitch(offers: SwitchOffer[], trigger: HTMLButtonElement): void {
     if (trigger.disabled || trigger.hidden || !offers.length) return;
-    this.pendingSwitch = { offers, trigger };
+    this.pendingAction = { trigger, confirm: () => {
+      if (offers.length > 1) void this.restartAll(offers);
+      else void this.manageInstance(offers[0]);
+    } };
+    this.confirmAction.classList.remove('server-info-confirm-stop');
     const all = offers.length > 1;
     const { instance, version } = offers[0];
-    this.switchHeading.textContent = all ? 'Switch all versions' : 'Switch version';
-    this.confirmSwitch.textContent = all ? 'Restart and switch all' : 'Restart and switch';
-    this.switchSummary.textContent = all ? `${offers.length} servers will be restarted at their existing URLs.`
+    this.actionHeading.textContent = all ? 'Switch all versions' : 'Switch version';
+    this.confirmAction.textContent = all ? 'Restart and switch all' : 'Restart and switch';
+    this.actionSummary.textContent = all ? `${offers.length} servers will be restarted at their existing URLs.`
       : `${instance.rootPath} — ${instance.version} → ${version}`;
     this.switchTargets.hidden = !all;
     this.switchTargets.replaceChildren(...(all ? offers.map((offer) => {
@@ -570,39 +597,50 @@ export class ServerInfo {
     }) : []));
     if (all) {
       const currentNote = offers.some((offer) => offer.instance.current) ? 'Current will restart last and briefly disconnect this tab. ' : '';
-      this.switchNote.textContent = currentNote + 'Keep this tab open until switching is complete.';
+      this.actionNote.textContent = currentNote + 'Keep this tab open until switching is complete.';
     } else {
-      this.switchNote.textContent = instance.current
+      this.actionNote.textContent = instance.current
         ? 'Markport will restart at the same URL. This tab will briefly lose its connection.'
         : 'Markport will restart at the same URL.';
     }
-    this.switchPanel.hidden = false;
-    this.cancelSwitch.focus();
+    this.actionPanel.hidden = false;
+    this.cancelAction.focus();
   }
 
-  private dismissSwitch(restoreFocus = false): void {
-    const trigger = this.pendingSwitch?.trigger;
-    this.pendingSwitch = undefined;
-    this.switchPanel.hidden = true;
+  private dismissAction(restoreFocus = false): void {
+    const trigger = this.pendingAction?.trigger;
+    this.pendingAction = undefined;
+    this.actionPanel.hidden = true;
     if (restoreFocus) (trigger?.isConnected ? trigger : this.filter).focus();
   }
 
-  private async restartInstance(offer: SwitchOffer): Promise<void> {
+  private async manageInstance(offer: SwitchOffer | StopRequest): Promise<void> {
     const management = this.management;
-    if (!management || !this.canManage() || this.savedOnly || this.switchInProgress()) return;
+    if (!management || !this.canManage() || this.savedOnly || this.actionInProgress()) return;
     const code = management.access === 'code' ? this.managementCode : undefined;
-    const controller = new AbortController(); this.restartController = controller;
-    this.updateSwitchActions();
-    this.dismissSwitch();
+    const controller = new AbortController(); this.actionController = controller;
+    this.updateActions();
+    this.dismissAction();
     this.switchResults.hidden = true; this.switchResults.replaceChildren();
-    const { instance, target, version } = offer;
-    this.setRestartNotice(`Restarting Markport for ${instance.rootPath}…`);
-    this.restartNotice.focus();
+    const { instance, target } = offer;
+    const stopping = offer.action === 'stop';
+    const unverified = stopping ? 'Could not verify the stop. Refresh Server info.' : 'Could not verify the restart.';
+    this.setActionNotice(`${stopping ? 'Stopping' : 'Restarting'} Markport for ${instance.rootPath}…`);
+    this.actionNotice.focus();
     try {
+      if (stopping) {
+        const result = await requestRestart(code, { action: 'stop', target },
+          AbortSignal.any([controller.signal, AbortSignal.timeout(16_000)]));
+        if (this.disposed) return;
+        this.setActionNotice(result.state === 'stopped' ? `Stopped Markport for ${instance.rootPath}.` : result.message ?? unverified);
+        await this.reloadIfOpen();
+        return;
+      }
+      const { version } = offer;
       const result = await confirmRestart(code, target, version, controller.signal);
       if (this.disposed) return;
       if (result.state === 'succeeded' && result.installed === version) {
-        this.setRestartNotice(`Markport for ${instance.rootPath} is now running ${result.installed}.`);
+        this.setActionNotice(`Markport for ${instance.rootPath} is now running ${result.installed}.`);
         if (instance.current) {
           this.restartReload.hidden = false;
           if (this.dialog.open) this.restartReload.focus();
@@ -610,7 +648,7 @@ export class ServerInfo {
           await this.reloadIfOpen();
         }
       } else {
-        this.setRestartNotice(result.message ?? 'Could not verify the restart. Check Server info or the Markport terminal.');
+        this.setActionNotice(result.message ?? 'Could not verify the restart. Check Server info or the Markport terminal.');
         await this.reloadIfOpen();
       }
     } catch (error) {
@@ -618,21 +656,21 @@ export class ServerInfo {
       if (error instanceof RestartRequestError && error.denied && management.access === 'code') {
         this.forgetManagementCode(management, code);
       }
-      this.setRestartNotice(error instanceof RestartRequestError ? error.message : 'Could not verify the restart.');
+      this.setActionNotice(error instanceof RestartRequestError && (!stopping || error.denied) ? error.message : unverified);
     } finally {
-      this.restartController = undefined;
-      this.updateSwitchActions();
+      this.actionController = undefined;
+      this.updateActions();
     }
   }
 
   private async restartAll(offers: SwitchOffer[]): Promise<void> {
     const management = this.management;
-    if (!management || !this.canManage() || this.savedOnly || this.switchInProgress()) return;
+    if (!management || !this.canManage() || this.savedOnly || this.actionInProgress()) return;
     const code = management.access === 'code' ? this.managementCode : undefined;
-    const controller = new AbortController(); this.restartController = controller;
+    const controller = new AbortController(); this.actionController = controller;
     const { signal } = controller;
-    this.updateSwitchActions();
-    this.dismissSwitch();
+    this.updateActions();
+    this.dismissAction();
 
     const rows = offers.map((offer) => {
       const row = document.createElement('li');
@@ -655,8 +693,8 @@ export class ServerInfo {
           counts.notStarted++;
           continue;
         }
-        this.setRestartNotice(`Switching versions (${index}/${offers.length})`);
-        if (index === 0) this.restartNotice.focus();
+        this.setActionNotice(`Switching versions (${index}/${offers.length})`);
+        if (index === 0) this.actionNotice.focus();
         status.textContent = 'Restarting…';
         try {
           const result = await confirmRestart(code, target, version, signal);
@@ -685,7 +723,7 @@ export class ServerInfo {
           }
         }
       }
-      this.setRestartNotice(`Switch finished. ${counts.succeeded} succeeded, ${counts.failed} failed, ${counts.unknown} unverified, ${counts.notStarted} not started.`);
+      this.setActionNotice(`Switch finished. ${counts.succeeded} succeeded, ${counts.failed} failed, ${counts.unknown} unverified, ${counts.notStarted} not started.`);
       if (currentSwitched) {
         this.restartReload.hidden = false;
         if (this.dialog.open) this.restartReload.focus();
@@ -693,8 +731,8 @@ export class ServerInfo {
         await this.reloadIfOpen();
       }
     } finally {
-      this.restartController = undefined;
-      this.updateSwitchActions();
+      this.actionController = undefined;
+      this.updateActions();
     }
   }
 

@@ -398,6 +398,7 @@
 }
 
 .server-info-management-form:not([hidden]),
+.server-info-row-actions,
 .server-info-version-offer:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
@@ -442,8 +443,19 @@
   margin-top: 8px;
 }
 
-.server-info-version-offer {
+.server-info-row-actions > :not([hidden]) {
   margin-top: 6px;
+}
+
+button.server-info-confirm-stop {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--danger-bg);
+}
+
+button.server-info-confirm-stop:hover {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .server-info-version-pair {

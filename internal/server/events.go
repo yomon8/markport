@@ -24,22 +24,24 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 		s.watchMu.Lock()
 		s.watchCancel = cancel
 		s.watchDone = make(chan struct{})
-		s.watchErrors = make(chan error, 1)
+		// One retry notice and one terminal error, even without a reader.
+		s.watchErrors = make(chan error, 2)
 		done, failures := s.watchDone, s.watchErrors
 		s.watchMu.Unlock()
 		go func() {
 			defer close(done)
 			defer close(failures)
 			defer s.closeEventSubscribers()
-			s.refreshWorktrees(watchCtx)
-			directories, err := gitdiff.WatchDirs(watchCtx, s.Files)
-			if err != nil {
-				if !errors.Is(err, context.Canceled) {
-					failures <- err
+			var gitReady bool
+			watcher, err := watchWithRetry(watchCtx, failures, func() (*files.Watcher, error) {
+				s.refreshWorktrees(watchCtx)
+				directories, err := gitdiff.WatchDirs(watchCtx, s.Files)
+				if err != nil {
+					return nil, err
 				}
-				return
-			}
-			watcher, err := s.Files.Watch(watchCtx, files.WatchOptions{ExtraDirs: directories, RefreshWorktrees: s.refreshWorktrees})
+				gitReady = len(directories) > 0
+				return s.Files.Watch(watchCtx, files.WatchOptions{ExtraDirs: directories, RefreshWorktrees: s.refreshWorktrees})
+			})
 			if watcher != nil {
 				defer watcher.Close()
 			}
@@ -53,7 +55,7 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 			defer unsubscribe()
 			s.watchMu.Lock()
 			s.watcher = watcher
-			s.gitWatchReady = len(directories) > 0
+			s.gitWatchReady = gitReady
 			s.watchMu.Unlock()
 			watcher.RefreshWorktrees()
 			for {
@@ -84,6 +86,30 @@ func (s *Server) StartWatch(ctx context.Context) <-chan error {
 	failures := s.watchErrors
 	s.watchMu.RUnlock()
 	return failures
+}
+
+// Retry only inotify initialization. Retrying registration failures could
+// repeatedly scan a tree that exceeds the directory limit.
+func watchWithRetry(ctx context.Context, failures chan<- error, start func() (*files.Watcher, error)) (*files.Watcher, error) {
+	warned := false
+	for {
+		watcher, err := start()
+		if !errors.Is(err, files.ErrInotifyLimit) {
+			return watcher, err
+		}
+		if watcher != nil {
+			_ = watcher.Close()
+		}
+		if !warned {
+			failures <- fmt.Errorf("%w. Retrying every 30 seconds", err)
+			warned = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(30 * time.Second):
+		}
+	}
 }
 
 func (s *Server) StopWatch() {

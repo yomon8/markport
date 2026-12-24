@@ -21,11 +21,12 @@ import (
 )
 
 type Record struct {
-	ID      string            `json:"id"`
-	PID     int               `json:"pid"`
-	Host    string            `json:"host"`
-	Port    int               `json:"port"`
-	Control *restart.Endpoint `json:"control,omitempty"`
+	ID          string            `json:"id"`
+	PID         int               `json:"pid"`
+	Host        string            `json:"host"`
+	Port        int               `json:"port"`
+	Control     *restart.Endpoint `json:"control,omitempty"`
+	StopControl *restart.Endpoint `json:"stopControl,omitempty"`
 }
 
 type Info struct {
@@ -41,6 +42,7 @@ type Instance struct {
 	URL               string `json:"url"`
 	Current           bool   `json:"current"`
 	UnavailableReason string `json:"unavailableReason,omitempty"`
+	StopID            string `json:"stopId,omitempty"`
 	RestartID         string `json:"restartId,omitempty"`
 }
 
@@ -91,11 +93,12 @@ func (r *Registry) Register(record Record) (func(), error) {
 func validRecord(record Record) bool {
 	addr, err := netip.ParseAddr(record.Host)
 	return err == nil && addr.Is4() && record.Port > 0 && record.Port <= 65535 && restart.ValidID(record.ID) && record.PID > 0 &&
-		(record.Control == nil || record.Control.Valid())
+		(record.Control == nil || record.Control.Valid()) &&
+		(record.StopControl == nil || record.StopControl.Valid())
 }
 
 // Control looks up a same-user control endpoint by instance ID, never by URL or PID.
-func (r *Registry) Control(id string) (restart.Endpoint, error) {
+func (r *Registry) Control(id string, action string) (restart.Endpoint, error) {
 	if !restart.ValidID(id) {
 		return restart.Endpoint{}, errors.New("invalid instance ID")
 	}
@@ -110,14 +113,24 @@ func (r *Registry) Control(id string) (restart.Endpoint, error) {
 	}
 	defer f.Close()
 	var record Record
-	if json.NewDecoder(io.LimitReader(f, 4096)).Decode(&record) != nil || !validRecord(record) || record.ID != id || record.Control == nil {
-		return restart.Endpoint{}, errors.New("instance does not support restart")
+	if json.NewDecoder(io.LimitReader(f, 4096)).Decode(&record) != nil || !validRecord(record) || record.ID != id {
+		return restart.Endpoint{}, errors.New("invalid instance record")
 	}
-	return *record.Control, nil
+	endpoint := record.Control
+	if action == "stop" {
+		endpoint = record.StopControl
+	}
+	if endpoint == nil {
+		return restart.Endpoint{}, errors.New("instance does not support this operation")
+	}
+	return *endpoint, nil
 }
 
 func Link(record Record, info Info, current bool, requestHost string) Instance {
 	item := Instance{Info: info, Current: current, Port: record.Port, PID: record.PID}
+	if !current && record.StopControl != nil {
+		item.StopID = record.ID
+	}
 	if record.Control != nil {
 		item.RestartID = record.ID
 	}

@@ -28,6 +28,7 @@ const (
 
 type launcher struct {
 	ctx      context.Context
+	cancel   context.CancelFunc
 	path     string
 	config   workerConfig
 	registry *discovery.Registry
@@ -74,7 +75,7 @@ func runLauncher(o Options, cwd string, stdout, stderr io.Writer) int {
 	ctx, cancel := processContext()
 	defer cancel()
 	l := &launcher{
-		ctx: ctx, path: path, stderr: stderr, exited: make(chan *workerProcess, 1),
+		ctx: ctx, cancel: cancel, path: path, stderr: stderr, exited: make(chan *workerProcess, 1),
 		results: make(map[string]restartResult), routes: make(map[string]restartRoute),
 	}
 	l.registry, _ = discovery.Default()
@@ -84,7 +85,7 @@ func runLauncher(o Options, cwd string, stdout, stderr io.Writer) int {
 		return runStandalone(o, cwd, stdout, stderr)
 	}
 	defer closeControl()
-	config := workerConfig{Options: o, CWD: cwd, Control: server.RestartControl{Endpoint: endpoint}}
+	config := workerConfig{Options: o, CWD: cwd, Control: server.RestartControl{Endpoint: endpoint, CanStop: true}}
 	if o.ManageServers {
 		config.Control.ManagerID = restart.RandomID(16)
 		config.Control.AccessCode = restart.RandomID(8)
@@ -193,6 +194,7 @@ func (l *launcher) relay(ctx context.Context, request restart.Request) restart.R
 
 	l.mu.Lock()
 	active := l.active
+	control := l.config.Control
 	l.mu.Unlock()
 	if active == nil || !restart.ValidID(request.Target) {
 		return restart.Failed("The selected server is no longer running. Refresh Server info.")
@@ -203,12 +205,16 @@ func (l *launcher) relay(ctx context.Context, request restart.Request) restart.R
 		if l.registry == nil {
 			return restart.Failed("Server discovery is unavailable.")
 		}
-		remote, err = l.registry.Control(request.Target)
+		remote, err = l.registry.Control(request.Target, request.Action)
 		if err != nil {
-			return restart.Failed("The selected server changed or does not support restart. Refresh Server info.")
+			return restart.Failed("The selected server changed or does not support this operation. Refresh Server info.")
 		}
 	}
 	switch request.Action {
+	case "stop":
+		if control.ManagerID == "" || remote == (restart.Endpoint{}) || remote == control.Endpoint {
+			return restart.Failed("Only other servers can be stopped.")
+		}
 	case "check":
 	case "start":
 		if !restart.ValidID(request.Operation) {
@@ -239,14 +245,17 @@ func (l *launcher) relay(ctx context.Context, request restart.Request) restart.R
 		return l.handleTarget(ctx, request)
 	}
 	// Once the browser has confirmed, a closing tab or its own worker handing
-	// over the port must not cancel delivery of the requested restart.
-	if request.Action == "start" {
+	// over the port must not cancel delivery of the confirmed action.
+	if request.Action == "start" || request.Action == "stop" {
 		ctx = l.ctx
 	}
 	reply, err := remote.Call(ctx, request)
 	if err != nil {
 		if request.Action == "start" {
 			return restart.Reply{State: "pending"}
+		}
+		if request.Action == "stop" {
+			return restart.Reply{State: "unknown", Message: "Could not verify the stop. Refresh Server info."}
 		}
 		return restart.Failed("Cannot contact the selected Markport. Refresh Server info.")
 	}
@@ -267,6 +276,21 @@ func (l *launcher) handleTarget(ctx context.Context, request restart.Request) re
 	if l.closing || old == nil || request.Target != old.state.ID {
 		l.mu.Unlock()
 		return restart.Failed("The selected server changed. Refresh Server info and try again.")
+	}
+	if request.Action == "stop" {
+		if l.busy {
+			l.mu.Unlock()
+			return restart.Failed("This server is already restarting.")
+		}
+		// Use the normal launcher shutdown path, including worker cleanup.
+		l.closing = true
+		l.mu.Unlock()
+		l.cancel()
+		<-old.done
+		if old.waitErr != nil {
+			return restart.Failed("The Markport worker exited abnormally. Check the terminal.")
+		}
+		return restart.Reply{State: "stopped"}
 	}
 	if !update.StableVersion(old.state.Version) {
 		l.mu.Unlock()

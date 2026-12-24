@@ -181,7 +181,13 @@ func Listen(handler func(context.Context, Request) Reply) (Endpoint, func(), err
 		_ = s.ServeTLS(listener, "", "")
 	}()
 	return e, func() {
-		_ = s.Close()
+		// A stop request waits for worker exit. Let the handler finish
+		// writing its reply before the launcher closes the control socket.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if s.Shutdown(ctx) != nil {
+			_ = s.Close()
+		}
 		<-done
 		cleanup()
 	}, nil

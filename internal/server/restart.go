@@ -12,6 +12,7 @@ import (
 
 type RestartControl struct {
 	Endpoint   restart.Endpoint
+	CanStop    bool
 	ManagerID  string
 	AccessCode string
 }
@@ -98,7 +99,7 @@ func validRestartRequest(r restart.Request) bool {
 	switch r.Action {
 	case "authorize":
 		return r.Target == "" && r.Operation == "" && r.Version == ""
-	case "check":
+	case "check", "stop":
 		return restart.ValidID(r.Target) && r.Operation == "" && r.Version == ""
 	case "start":
 		return restart.ValidID(r.Target) && restart.ValidID(r.Operation) && len(r.Version) <= 128 && update.StableVersion(r.Version)

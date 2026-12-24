@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -35,6 +36,84 @@ func TestLauncherRejectsConcurrentAndStaleRestartRequests(t *testing.T) {
 	if reply := l.handleTarget(context.Background(), request); reply.State != "failed" || !strings.Contains(reply.Message, "must be newer") {
 		t.Fatalf("older version was not rejected: %+v", reply)
 	}
+}
+
+func TestLauncherRejectsUnsafeStops(t *testing.T) {
+	id := restart.RandomID(16)
+	l := &launcher{active: &workerProcess{state: workerReply{ID: id, Version: "v1.2.3"}}}
+	l.config.Control.ManagerID = restart.RandomID(16)
+	request := restart.Request{Action: "stop", Target: id}
+	if reply := l.relay(t.Context(), request); reply.State != "failed" {
+		t.Fatalf("manager stopped itself: %+v", reply)
+	}
+	l.busy = true
+	if reply := l.handleTarget(t.Context(), request); reply.State != "failed" {
+		t.Fatalf("stop during restart: %+v", reply)
+	}
+	l.busy = false
+	request.Target = restart.RandomID(16)
+	if reply := l.handleTarget(t.Context(), request); reply.State != "failed" {
+		t.Fatalf("stop accepted a stale instance: %+v", reply)
+	}
+}
+
+func TestStopDevLauncher(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "markport")
+	if runtime.GOOS == "windows" {
+		path += ".exe"
+	}
+	buildRestartTestBinary(t, path, "dev")
+	cache := t.TempDir()
+	for _, key := range []string{"XDG_CACHE_HOME", "HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, cache)
+	}
+	registry, err := discovery.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--no-config", "--auto-port", t.TempDir())
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	instances, err := registry.Discover(ctx)
+	if err != nil || len(instances) != 1 || instances[0].StopID == "" || instances[0].RestartID != "" {
+		t.Fatalf("unexpected dev capabilities: %+v, %v", instances, err)
+	}
+	target := instances[0]
+	manager := &launcher{ctx: ctx, registry: registry, active: &workerProcess{state: workerReply{ID: restart.RandomID(16)}}}
+	manager.config.Control.ManagerID = restart.RandomID(16)
+	reply := manager.relay(ctx, restart.Request{Action: "stop", Target: target.StopID})
+	if reply.State != "stopped" {
+		t.Fatalf("stop failed: %+v", reply)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(registry.Directory, target.StopID+".json")); !os.IsNotExist(err) {
+		t.Fatalf("registration not removed: %v", err)
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", target.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.Close()
 }
 
 func TestLauncherReplacesWorkerAndRecoversFromActivationFailure(t *testing.T) {

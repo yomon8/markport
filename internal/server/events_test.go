@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/markport/markport/internal/files"
@@ -296,6 +299,54 @@ func TestEventsRepositoryCreatedAfterStartup(t *testing.T) {
 	var batch files.ChangeBatch
 	if name != "change" || json.Unmarshal(data, &batch) != nil || !batch.Git || len(batch.Paths) != 0 {
 		t.Fatalf("new repository index: %s %s", name, data)
+	}
+}
+
+func TestWatchRetriesInotifyLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		failures := make(chan error, 2)
+		want := &files.Watcher{}
+		start := time.Now()
+		attempts := 0
+		got, err := watchWithRetry(t.Context(), failures, func() (*files.Watcher, error) {
+			attempts++
+			if attempts <= 2 {
+				return nil, fmt.Errorf("init: %w", files.ErrInotifyLimit)
+			}
+			return want, nil
+		})
+		if err != nil || got != want || attempts != 3 || time.Since(start) != time.Minute {
+			t.Fatalf("watcher = %p, err = %v, attempts = %d, elapsed = %v", got, err, attempts, time.Since(start))
+		}
+		if len(failures) != 1 || !errors.Is(<-failures, files.ErrInotifyLimit) {
+			t.Fatal("expected one inotify warning")
+		}
+	})
+}
+
+func TestWatchRetryStopsOnCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		attempts := 0
+		_, err := watchWithRetry(ctx, make(chan error, 2), func() (*files.Watcher, error) {
+			attempts++
+			return nil, files.ErrInotifyLimit
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || attempts != 1 {
+			t.Fatalf("err = %v, attempts = %d", err, attempts)
+		}
+	})
+}
+
+func TestWatchDoesNotRetryRegistrationFailure(t *testing.T) {
+	want := errors.New("watch directory limit exceeded")
+	failures := make(chan error, 2)
+	_, err := watchWithRetry(t.Context(), failures, func() (*files.Watcher, error) {
+		return nil, want
+	})
+	if err != want || len(failures) != 0 {
+		t.Fatalf("err = %v, retry notices = %d", err, len(failures))
 	}
 }
 

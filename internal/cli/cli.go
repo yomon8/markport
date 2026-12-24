@@ -256,7 +256,7 @@ func run(args []string, stdout, stderr io.Writer, canLaunchWorker bool) int {
 --lan               Listen on all IPv4 interfaces (alias for --host 0.0.0.0).
 --auto-port         Let the OS assign an available port. Conflicts with --port.
 --title TEXT        Set a fixed browser tab title (overridden by browser settings).
---manage-servers    Enable version switching in Server info. LAN access requires the terminal code.
+--manage-servers    Switch versions and stop other servers in Server info. LAN access requires the terminal code.
 --no-manage-servers Disable configured server management.
 --list-servers      List running Markport servers for this OS user on this host.
 --json              Output the server list as JSON (requires --list-servers).
@@ -317,9 +317,8 @@ Example: markport ./notes --config ./work.toml --port 8080`)
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	// A development build can manage other servers without being a candidate
-	// for a version switch itself. Keep ordinary dev launches single-process.
-	if canLaunchWorker && (o.ManageServers || update.StableVersion(Version)) {
+	// Development builds also need a launcher to accept stop requests.
+	if canLaunchWorker {
 		return runLauncher(o, workingDirectory, stdout, stderr)
 	}
 	return runStandalone(o, workingDirectory, stdout, stderr)
