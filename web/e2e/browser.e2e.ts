@@ -2047,6 +2047,22 @@ test('enables interactive HTML per file and keeps it isolated', async ({ page })
   await expect(frame.locator('body')).not.toHaveAttribute('data-local-script', 'ready');
 });
 
+test('preserves query links within an interactive HTML preview', async ({ page }) => {
+  await writeFile(join(directory, 'docs', 'switch.html'), `<!doctype html><html><head><script>
+    document.documentElement.dataset.env = new URLSearchParams(location.search).get('env') ?? 'stg';
+  </script></head><body><a href="?env=stg">stg</a><a href="?env=prd">prd</a></body></html>`);
+  const url = `http://127.0.0.1:${port}/?path=docs%2Fswitch.html`;
+  await page.goto(url);
+  await page.locator('#file-title .interactive-toggle').click();
+  const frame = page.frameLocator('#content .html-preview');
+  await expect(frame.locator('html')).toHaveAttribute('data-env', 'stg');
+  for (const env of ['prd', 'stg']) {
+    await frame.getByRole('link', { name: env }).click();
+    await expect(frame.locator('html')).toHaveAttribute('data-env', env);
+    await expect(page).toHaveURL(url);
+  }
+});
+
 test('runs storage-dependent controls and dialog buttons in an isolated HTML preview', async ({ page }) => {
   await writeFile(join(directory, 'docs', 'storage.html'), `<!doctype html><html><head><script>
     const saved = localStorage.getItem('mode') ?? 'initial';

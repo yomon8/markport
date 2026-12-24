@@ -44,7 +44,8 @@
     const link = event.target.closest('a[href]');
     if (!link) return;
     const url = new URL(link.href);
-    if (url.hash && url.href.split('#')[0] === location.href.split('#')[0]) return;
+    // Keep query and fragment navigation inside the current preview.
+    if (url.origin === location.origin && url.pathname === location.pathname) return;
     if (url.protocol === 'http:' || url.protocol === 'https:') {
       event.preventDefault();
       parent.postMessage({ markportPreviewLink: url.href }, '*');
