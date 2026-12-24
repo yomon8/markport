@@ -74,6 +74,40 @@ test.afterAll(async () => {
   if (temp) await rm(temp, { recursive: true, force: true, maxRetries: 5 });
 });
 
+test('stops only the selected dev server without requiring a target opt-in', async ({ page, request }) => {
+  const manager = join(temp, 'stop-manager');
+  const target = join(temp, 'stop-target');
+  await mkdir(manager); await mkdir(target);
+  const current = await launch(join(temp, oldVersion, binary), manager, true);
+  const other = await launch(join(temp, 'dev', binary), target, false);
+  const targetLauncher = processes[1];
+  const initial = await (await request.get(other.url + 'api/info')).json() as { pid: number; instances: { stopId?: string }[] };
+  expect(initial.instances.every((instance) => !instance.stopId)).toBe(true);
+  await page.goto(current.url);
+  await openAppSettings(page);
+  await page.getByRole('button', { name: 'Server info' }).click();
+  const info = page.getByRole('dialog', { name: 'Server info' });
+  const stop = info.getByRole('button', { name: 'Stop…' });
+  await expect(stop).toHaveCount(1);
+  await stop.click();
+  const panel = info.getByRole('region', { name: 'Stop this server?' });
+  await expect(panel).toContainText(target);
+  await expect(panel).toContainText(other.url);
+  await expect(panel).toContainText(`PID ${initial.pid}`);
+  await expect(panel.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(stop).toBeFocused();
+  expect((await request.get(other.url + 'api/info')).ok()).toBe(true);
+  await stop.click();
+  await panel.getByRole('button', { name: 'Stop server' }).click();
+  await expect(info.getByText(`Stopped Markport for ${target}.`)).toBeVisible();
+  await expect(info.getByRole('listitem')).toHaveCount(1);
+  await expect(info.getByRole('listitem')).toContainText('Current');
+  await expect.poll(() => targetLauncher.exitCode).toBe(0);
+  await expect(request.get(other.url + 'api/info')).rejects.toThrow();
+  expect((await request.get(current.url + 'api/info')).ok()).toBe(true);
+});
+
 test('switches another server and Current with an installed version through the normal URL', async ({ page, request }) => {
   const roots = ['current-notes', 'other-notes'];
   const servers = await Promise.all(roots.map(async (name, index) => {
@@ -285,6 +319,10 @@ test('a dev server with --lan and --manage-servers can switch a stable server', 
   await info.getByRole('button', { name: 'Restart and switch' }).click();
   await expect(info.getByText('is now running ' + newVersion, { exact: false })).toBeVisible();
   await expect(info.getByText('dev', { exact: true })).toBeVisible();
+  await targetRow.getByRole('button', { name: 'Stop…' }).click();
+  await info.getByRole('button', { name: 'Stop server' }).click();
+  await expect(info.getByText(`Stopped Markport for ${target}.`)).toBeVisible();
+  await expect(targetRow).toHaveCount(0);
 });
 
 test('user config sets UI defaults without persisting them and can be skipped', async ({ page, request }) => {

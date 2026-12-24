@@ -20,11 +20,11 @@ beforeEach(() => {
 });
 afterEach(() => { controller.dispose(); vi.unstubAllGlobals(); });
 
-describe('switch all server versions', () => {
+describe('server management', () => {
   const managementId = 'a'.repeat(32);
   const code = 'a'.repeat(16);
-  const current = { rootPath: '/current', version: 'v1.0.0', url: 'http://127.0.0.1:4000/', current: true, restartId: '1'.repeat(32) };
-  const first = { rootPath: '/first', version: 'v1.0.0', url: 'http://127.0.0.1:5000/', current: false, restartId: '2'.repeat(32) };
+  const current = { rootPath: '/current', version: 'v1.0.0', url: 'http://127.0.0.1:4000/', current: true, restartId: '1'.repeat(32), stopId: '1'.repeat(32) };
+  const first = { rootPath: '/first', version: 'v1.0.0', url: 'http://127.0.0.1:5000/', current: false, restartId: '2'.repeat(32), stopId: '2'.repeat(32), pid: 42 };
   const second = { rootPath: '/second', version: 'v1.0.1', url: 'http://127.0.0.1:6000/', current: false, restartId: '3'.repeat(32) };
   const instances = [current, first, second];
   const all = () => dialog().querySelector<HTMLButtonElement>('.server-info-switch-all')!;
@@ -61,9 +61,66 @@ describe('switch all server versions', () => {
     const handle = vi.fn();
     await setup(handle);
     expect(all().hidden).toBe(true);
+    expect(action('Stop…')).toBeUndefined();
     controller.setSavedOnly(true);
+    expect(action('Stop…')).toBeUndefined();
     expect(all().hidden).toBe(true);
     expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('confirms only supported peers, prevents duplicate actions and refreshes after stopping', async () => {
+    const stops = vi.fn();
+    let finish!: (reply: Response) => void;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    await setup((request) => {
+      if (request.action === 'check') return offer(request.target);
+      stops(request);
+      return pending;
+    }, 'local');
+    const stop = action('Stop…');
+    expect(stop.closest('li')?.textContent).toContain('/first');
+    expect([...dialog().querySelectorAll('button')].filter((b) => b.textContent === 'Stop…')).toHaveLength(1);
+    stop.click();
+    expect(dialog().querySelector('section[aria-labelledby="server-info-switch-heading"]')?.textContent).toContain('PID 42');
+    click('Cancel');
+    expect(document.activeElement).toBe(stop);
+    expect(stops).not.toHaveBeenCalled();
+    stop.click(); click('Stop server');
+    expect(stop.disabled).toBe(true);
+    expect(action('Switch version…').disabled).toBe(true);
+    expect(all().disabled).toBe(true);
+    click('Stop server');
+    expect(stops).toHaveBeenCalledExactlyOnceWith({ action: 'stop', target: first.stopId });
+    finish(response({ state: 'stopped' }));
+    await flush();
+    expect(dialog().textContent).toContain('Stopped Markport for /first.');
+    expect(fetch).toHaveBeenCalledWith('/api/info', expect.anything());
+    expect(stop.isConnected).toBe(false);
+    expect(all().disabled).toBe(false);
+  });
+
+  it.each(['failed', 'unknown'])('reports a %s stop without claiming success', async (state) => {
+    await setup(({ action, target }) => action === 'check' ? offer(target)
+      : response({ state, message: state === 'failed' ? 'Server changed.' : undefined }), 'local');
+    click('Stop…'); click('Stop server'); await flush();
+    expect(dialog().textContent).toContain(state === 'failed' ? 'Server changed.' : 'Could not verify the stop.');
+    expect(dialog().textContent).not.toContain('Stopped Markport');
+    expect(action('Stop…').disabled).toBe(false);
+  });
+
+  it('locks stop actions again if the LAN code expires', async () => {
+    await setup(({ action, target }) => {
+      if (action === 'authorize') return response({ state: 'authorized' });
+      if (action === 'check') return offer(target);
+      return new Response('', { status: 403 });
+    }, 'code');
+    expect(action('Stop…')).toBeUndefined();
+    dialog().querySelector<HTMLInputElement>('#server-info-management-code')!.value = code;
+    click('Unlock'); await flush();
+    click('Stop…'); click('Stop server'); await flush();
+    expect(action('Stop…')).toBeUndefined();
+    expect(dialog().querySelector('form')?.hidden).toBe(false);
+    expect(dialog().textContent).toContain('Server management was not authorized.');
   });
 
   it('confirms all eligible servers, runs them in order through a dialog close, and reports partial results', async () => {

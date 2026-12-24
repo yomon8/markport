@@ -95,7 +95,7 @@ Open the `http://127.0.0.1:3000/` URL printed at startup. Omit the directory to 
 | `--port PORT` | Port to listen on. Defaults to `3000`. |
 | `--auto-port` | Let the OS assign an available port. Cannot be combined with `--port`. |
 | `--title TEXT` | Fixed browser tab title. See [Browser tab title](#browser-tab-title). |
-| `--manage-servers` | Enable switching to an installed version from this server’s [Server info](#restart-a-server-with-an-installed-update). |
+| `--manage-servers` | Allow version switching and stopping other servers from [Server info](#manage-servers). |
 | `--config PATH` | Load only the specified TOML file. |
 | `--no-config` | Skip the configuration file. |
 | `--no-manage-servers` | Disable server management enabled by the file. |
@@ -276,9 +276,17 @@ The default output is a table with `URL`, `VERSION`, and `DIRECTORY` columns. JS
 
 Both formats sort servers by browsing directory, port, and URL. CLI URLs connect from this machine; servers listening on `0.0.0.0` use `127.0.0.1` in the URL. With no running servers, the command prints `No running Markport servers found.` (or `[]` with `--json`) and exits successfully. Discovery failures are reported on standard error with exit code `1`, without printing a partial list. `--list-servers` cannot be combined with a directory, startup options, update flags, or `--version`.
 
-#### Restart a server with an installed update
+#### Manage servers
 
 Start the server you want to manage from with `markport ./notes --manage-servers`. For LAN access, add `--lan`. Open the ordinary browsing URL and open **Server info**. On the LAN, enter the **Server management code** printed in the startup terminal and choose **Unlock** once per tab. The code does not go in the URL. Only use LAN management on a trusted network because HTTP is not encrypted.
+
+#### Stop another server
+
+In **Server info**, choose **Stop…** on the server’s row. Check the directory, URL and PID, then select **Stop server**. All clients of that server disconnect. The list refreshes automatically. You can stop one other server at a time. To stop **Current**, use `Ctrl+C` in its terminal.
+
+Both stable and development builds can be stopped without `--manage-servers` on the target. Both servers need launchers that support stopping. If you used **Switch version** to upgrade from an older launcher, stop and start that Markport from its terminal once to enable the feature.
+
+#### Restart a server with an installed update
 
 After you install a newer stable Markport at the same location, **Server info** shows the current and installed versions side by side and offers **Switch version…** only where the installed version is newer. Use **Refresh** if the dialog was already open. Review the target directory and versions, then select **Restart and switch**. You can switch another server or **Current**, one at a time. The other servers do not need the startup option, but they must be running a version that supports the handoff. The folder, working directory, title, and URL stay the same, even with `--auto-port`. For Current, the connection pauses briefly. After success, choose **Reload to use new version**.
 

@@ -27,7 +27,8 @@ func TestBrowserRestartRequiresDirectManagementGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	app.Restart = &RestartControl{Endpoint: endpoint, ManagerID: restart.RandomID(16), AccessCode: key}
+	app.Restart = &RestartControl{Endpoint: endpoint, CanStop: true, ManagerID: restart.RandomID(16), AccessCode: key}
+	stopBody := `{"action":"stop","target":"` + restart.RandomID(16) + `"}`
 	for _, tc := range []struct {
 		name, method, host, peer, local, origin, key, forwarded string
 		body                                                    string
@@ -46,6 +47,10 @@ func TestBrowserRestartRequiresDirectManagementGrant(t *testing.T) {
 		{"local admin", "POST", "localhost:3000", "127.0.0.1", "127.0.0.1", "http://localhost:3000", key, "", "", 200},
 		{"LAN admin", "POST", "192.0.2.2:3000", "192.0.2.1", "192.0.2.2", "http://192.0.2.2:3000", key, "", "", 200},
 		{"LAN wrong code", "POST", "192.0.2.2:3000", "192.0.2.1", "192.0.2.2", "http://192.0.2.2:3000", "bad", "", `{"action":"authorize"}`, 403},
+		{"stop without code", "POST", "192.0.2.2:3000", "192.0.2.1", "192.0.2.2", "http://192.0.2.2:3000", "", "", stopBody, 403},
+		{"stop cross origin", "POST", "localhost:3000", "127.0.0.1", "127.0.0.1", "http://localhost:4000", key, "", stopBody, 403},
+		{"stop by PID", "POST", "localhost:3000", "127.0.0.1", "127.0.0.1", "http://localhost:3000", "", "", `{"action":"stop","target":"1234"}`, 400},
+		{"LAN stop", "POST", "192.0.2.2:3000", "192.0.2.1", "192.0.2.2", "http://192.0.2.2:3000", key, "", stopBody, 200},
 		{"LAN unlock", "POST", "192.0.2.2:3000", "192.0.2.1", "192.0.2.2", "http://192.0.2.2:3000", key, "", `{"action":"authorize"}`, 200},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,13 +72,17 @@ func TestBrowserRestartRequiresDirectManagementGrant(t *testing.T) {
 			}
 		})
 	}
-	if len(calls) != 4 {
-		t.Fatalf("expected four relayed operations, got %d", len(calls))
+	if len(calls) != 5 {
+		t.Fatalf("expected five relayed operations, got %d", len(calls))
 	}
 	for range 4 {
 		if got := <-calls; got.Action != "relay-check" || got.Target != app.InstanceID() {
 			t.Fatalf("unexpected relay: %+v", got)
 		}
+	}
+
+	if got := <-calls; got.Action != "relay-stop" || !restart.ValidID(got.Target) {
+		t.Fatalf("unexpected stop relay: %+v", got)
 	}
 
 	for _, tc := range []struct {
@@ -98,7 +107,7 @@ func TestBrowserRestartRequiresDirectManagementGrant(t *testing.T) {
 			t.Fatal("server info exposed a management credential")
 		}
 		canManage := tc.access != ""
-		if canManage != (info.Management != nil) || canManage != (info.Instances[0].RestartID == app.InstanceID()) {
+		if info.Instances[0].StopID != "" || canManage != (info.Management != nil) || canManage != (info.Instances[0].RestartID == app.InstanceID()) {
 			t.Fatal("restart capability did not match the connection")
 		}
 		if canManage && (info.Management.ID != app.Restart.ManagerID || info.Management.Access != tc.access) {
@@ -137,4 +146,20 @@ func requestOnInterface(method, host, path, peer, local, body string) *http.Requ
 	r := httptest.NewRequestWithContext(ctx, method, "http://"+host+path, strings.NewReader(body))
 	r.RemoteAddr = net.JoinHostPort(peer, "1234")
 	return r
+}
+
+func TestStopRequiresLauncherSupport(t *testing.T) {
+	app, _ := newTestServer(t)
+	app.Version = "v1.2.3"
+	app.Restart = &RestartControl{}
+	other := func() discovery.Instance {
+		return discovery.Link(app.instanceRecord(), discovery.Info{}, false, "localhost")
+	}
+	if got := other(); got.StopID != "" || got.RestartID == "" {
+		t.Fatalf("old launcher should only support restart: %+v", got)
+	}
+	app.Restart.CanStop = true
+	if got := other(); got.StopID != app.InstanceID() || got.RestartID == "" {
+		t.Fatalf("missing stable capabilities: %+v", got)
+	}
 }

@@ -5,7 +5,7 @@ const codePattern = /^[a-f0-9]{16}$/;
 export type RestartManagement = { id: string; access: 'local' | 'code' };
 type RestartRequest =
   | { action: 'authorize' }
-  | { action: 'check'; target: string }
+  | { action: 'check' | 'stop'; target: string }
   | { action: 'start'; target: string; version: string; operation: string }
   | { action: 'status'; operation: string };
 type RestartReply = { state: string; current?: string; installed?: string; message?: string };

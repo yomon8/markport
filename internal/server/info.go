@@ -16,6 +16,9 @@ func (s *Server) instanceRecord() discovery.Record {
 	if s.Restart != nil && update.StableVersion(s.Version) {
 		record.Control = &s.Restart.Endpoint
 	}
+	if s.Restart != nil && s.Restart.CanStop {
+		record.StopControl = &s.Restart.Endpoint
+	}
 	return record
 }
 
@@ -60,9 +63,12 @@ func (s *Server) serverInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	management := s.management(r)
-	if management == nil {
-		for i := range instances {
+	for i := range instances {
+		if management == nil {
 			instances[i].RestartID = ""
+		}
+		if management == nil || !s.Restart.CanStop {
+			instances[i].StopID = ""
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
