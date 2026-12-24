@@ -2,6 +2,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,6 +19,9 @@ import (
 
 const MaxWatchDirs = 8192
 const MaxChangePaths = 256
+
+// ErrInotifyLimit applies only to instance creation, before any directory walk.
+var ErrInotifyLimit = errors.New("check fs.inotify.max_user_instances and ulimit -n")
 
 type ChangeKind uint8
 

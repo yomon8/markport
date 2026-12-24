@@ -399,6 +399,7 @@ See the [security policy](SECURITY.md) for private vulnerability reporting.
 - Folders load when opened, 200 entries at a time. File search covers all browsable files and shows the top 100 matches.
 - Linux and Windows use filesystem notifications and server-sent events to refresh open folders, the selected file, and Git views shortly after changes. A 30-second poll provides a backup check. While searching file names, creation, removal, and rename notifications also refresh the file index, with a 30-second backup refresh.
 - macOS always uses polling. If native watching is unavailable, registration fails, the 8,192-directory watch limit is exceeded, the native event queue overflows, or the event stream disconnects, views fall back to three-second polling. File name lists refresh every ten seconds while searching in polling mode. Closed folders refresh when opened. Click **Refresh** in the header to fetch the latest state immediately.
+- On Linux, `couldn't initialize inotify: too many open files` occurs before Markport scans the folders. Markport retries every 30 seconds while polling. Open tabs resume live updates when they next reconnect after recovery. Close unused file watchers running under the same user, such as development servers. If the warning persists, check the per-user instance limit (`sysctl fs.inotify.max_user_instances`) and the open file limit in the launch shell (`ulimit -n`).
 
 Markport does not edit files, add comments, read from standard input, or provide authenticated network hosting.
 

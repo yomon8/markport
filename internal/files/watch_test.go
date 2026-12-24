@@ -172,12 +172,12 @@ func TestWatchLimitsAndRegistrationFailure(t *testing.T) {
 		}
 	}
 	watcher, err := store.Watch(t.Context(), WatchOptions{MaxDirs: 2})
-	if err == nil || watcher.Mode() != "poll" || len(watcher.native.WatchList()) != 0 {
+	if err == nil || watcher.Mode() != "poll" || watcher.native == nil || len(watcher.native.WatchList()) != 0 {
 		t.Fatalf("partial initial watch: %s, %v", watcher.Mode(), err)
 	}
 	_ = watcher.Close()
 	watcher, err = store.Watch(t.Context(), WatchOptions{ExtraDirs: []string{filepath.Join(store.Path, "missing")}})
-	if err == nil || watcher.Mode() != "poll" || len(watcher.native.WatchList()) != 0 {
+	if err == nil || watcher.Mode() != "poll" || watcher.native == nil || len(watcher.native.WatchList()) != 0 {
 		t.Fatalf("registration failure: %s, %v", watcher.Mode(), err)
 	}
 	_ = watcher.Close()
