@@ -110,7 +110,7 @@ test('stops only the selected dev server without requiring a target opt-in', asy
 
 test('switches another server and Current with an installed version through the normal URL', async ({ page, request }) => {
   const roots = ['current-notes', 'other-notes'];
-  const servers = await Promise.all(roots.map(async (name, index) => {
+  const fixtures = await Promise.all(roots.map(async (name) => {
     const root = join(temp, name);
     const install = join(temp, name + '-install');
     await mkdir(root); await mkdir(install);
@@ -119,6 +119,10 @@ test('switches another server and Current with an installed version through the 
     await copyFile(join(temp, oldVersion, binary), path);
     const config = join(install, 'config.toml');
     await writeFile(config, '[ui]\ntheme="nord"');
+    return { root, path, config };
+  }));
+  // Finish copying all executables before any child processes can inherit writable handles.
+  const servers = await Promise.all(fixtures.map(async ({ root, path, config }, index) => {
     const started = await launch(path, root, index === 0, undefined, ['--config', config]);
     await writeFile(config, '[ui]\ntheme="light"');
     return { ...started, path };
@@ -179,7 +183,7 @@ test('switches another server and Current with an installed version through the 
 
 test('switches all eligible servers, including filtered rows, with Current last', async ({ page, request }) => {
   const names = ['batch-current', 'batch-first', 'batch-second', 'batch-up-to-date', 'batch-dev'];
-  const servers = await Promise.all(names.map(async (name, index) => {
+  const fixtures = await Promise.all(names.map(async (name, index) => {
     const root = join(temp, name);
     const install = join(temp, name + '-install');
     await mkdir(root); await mkdir(install);
@@ -187,8 +191,11 @@ test('switches all eligible servers, including filtered rows, with Current last'
     const path = join(install, binary);
     const version = index < 3 ? oldVersion : index === 3 ? newVersion : 'dev';
     await copyFile(join(temp, version, binary), path);
-    return { ...await launch(path, root, index === 0), path, root, version };
+    return { path, root, version };
   }));
+  const servers = await Promise.all(fixtures.map(async (fixture, index) => ({
+    ...fixture, ...await launch(fixture.path, fixture.root, index === 0),
+  })));
   const [current] = servers;
   await Promise.all(servers.slice(0, 3).map(({ path }) => replaceInstalled(path, join(temp, newVersion, binary))));
 
